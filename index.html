@@ -329,29 +329,26 @@
         cMapPacked: true,
         standardFontDataUrl: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/",
       }).promise;
-      // 앞에서부터 최대 25쪽까지만 읽고, 15,000자가 모이면 바로 멈춰서 빠르게 넘어간다.
-      const [startPage, endPage] = [1, Math.min(pdf.numPages, 25)];
+      const totalPages = pdf.numPages;
       let out = [];
-      let totalChars = 0;
-      for (let p = startPage; p <= endPage; p++) {
-        if (onProgress) onProgress(`📄 PDF 읽는 중... (${p}/${endPage}쪽)`);
+      for (let p = 1; p <= totalPages; p++) {
+        if (onProgress) onProgress(`📄 PDF 읽는 중... (${p}/${totalPages}쪽)`);
         const page = await pdf.getPage(p);
         const content = await page.getTextContent();
         const line = content.items.map((it) => it.str).join(" ").replace(/\s+/g, " ").trim();
-        if (line) {
-          out.push(line);
-          totalChars += line.length;
-        }
-        if (totalChars >= 15000) break;
+        if (line) out.push(line);
       }
       const joined = out.join("\n").trim();
       if (joined.length >= 40) return { text: joined, images: [] };
 
-      // Scanned / image-only PDF fallback: render up to 3 pages as compressed JPEG
+      // Scanned / image-only PDF fallback: sample up to 5 pages evenly across the whole PDF
       const imgs = [];
-      const scanEnd = Math.min(endPage, startPage + 2);
-      for (let p = startPage; p <= scanEnd; p++) {
-        if (onProgress) onProgress(`🖼️ 스캔 페이지 변환 중... (${p - startPage + 1}/${scanEnd - startPage + 1})`);
+      const maxImgs = Math.min(totalPages, 5);
+      const step = maxImgs > 1 ? (totalPages - 1) / (maxImgs - 1) : 0;
+      const samplePages = Array.from({ length: maxImgs }, (_, i) => Math.round(1 + i * step));
+      for (let idx = 0; idx < samplePages.length; idx++) {
+        const p = samplePages[idx];
+        if (onProgress) onProgress(`🖼️ 스캔 페이지 변환 중... (${idx + 1}/${samplePages.length})`);
         const page = await pdf.getPage(p);
         const vp = page.getViewport({ scale: 1.1 });
         const canvas = document.createElement("canvas");
@@ -528,7 +525,17 @@
 
     const text = extracted.text || "";
     const images = extracted.images || [];
-    const clipped = text.slice(0, 14000);
+    let clipped = text;
+    if (text.length > 14000) {
+      const chunks = 6;
+      const chunkLen = Math.floor(14000 / chunks);
+      const parts = [];
+      for (let i = 0; i < chunks; i++) {
+        const pos = Math.floor((text.length - chunkLen) * (i / (chunks - 1)));
+        parts.push(text.slice(pos, pos + chunkLen));
+      }
+      clipped = parts.join("\n...\n");
+    }
     const systemPrompt = `너는 한국 고등학교·대학교 시험 출제 전문 교사다.
 사용자가 올린 학습 자료를 읽고, **실제 시험에 출제될 만한 핵심 개념·원리·원인/결과·비교·응용 문제**만 정확히 ${count}문제 출제하라.
 절대 지켜야 할 규칙:
