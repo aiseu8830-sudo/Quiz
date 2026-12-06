@@ -46,13 +46,9 @@
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
-    margin: 0;
-    padding: 0;
-    background: var(--bg);
-    color: var(--ink);
+    margin: 0; padding: 0; background: var(--bg); color: var(--ink);
     font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif;
-    line-height: 1.5;
-    overflow-x: hidden;
+    line-height: 1.5; overflow-x: hidden;
   }
   body {
     background-image: radial-gradient(var(--border) 1px, transparent 1px);
@@ -69,7 +65,7 @@
     padding: 6px 10px; border-radius: 999px; color: var(--muted); white-space: nowrap;
   }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; box-shadow: var(--shadow); }
-  .section-title { font-size: 18px; font-weight: 800; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  .section-title { font-size: 18px; font-weight: 800; margin: 0 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .upload-zone {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
     border: 2px dashed var(--border); background: var(--surface-2);
@@ -83,7 +79,7 @@
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
   .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
   .field label { font-size: 12px; font-weight: 600; color: var(--muted); }
-  input[type="text"], select, textarea {
+  input[type="text"], input[type="password"], select, textarea {
     width: 100%; min-width: 0; background: var(--surface-2); color: var(--ink);
     border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 14px; font-family: inherit;
   }
@@ -102,6 +98,13 @@
   .btn-danger { background: var(--bad-soft); color: var(--bad); }
   .btn-sm { padding: 8px 12px; font-size: 13px; border-radius: 10px; }
   .error-box { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); font-size: 13px; font-weight: 600; }
+  .ai-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+  }
+  .ai-status { font-size: 13px; font-weight: 700; }
+  .ai-sub { font-size: 12px; color: var(--muted); }
   .deck-list { display: flex; flex-direction: column; gap: 10px; }
   .deck-item { border: 1px solid var(--border); border-radius: 14px; padding: 14px; background: var(--surface); display: flex; flex-direction: column; gap: 10px; }
   .deck-title { font-weight: 700; font-size: 16px; word-break: break-word; }
@@ -109,6 +112,7 @@
   .badge { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
   .badge-wrong { background: var(--bad-soft); color: var(--bad); }
   .badge-score { background: var(--ok-soft); color: var(--ok); }
+  .badge-ai { background: var(--accent-soft); color: var(--accent); }
   .deck-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .deck-actions .btn-play { flex: 1; min-width: 110px; background: var(--accent); color: #FFF; }
   .quiz-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -142,9 +146,43 @@
     <div class="stat-pill" id="headerStats">0세트</div>
   </div>
 
+  <!-- OpenRouter AI Settings -->
+  <div class="ai-bar">
+    <div>
+      <div class="ai-status" id="aiStatusText">🤖 OpenRouter AI 연결 필요</div>
+      <div class="ai-sub" id="aiSubText">API 키는 내 브라우저에만 저장돼요 (외부 노출 안 됨)</div>
+    </div>
+    <button type="button" class="btn btn-soft btn-sm" id="toggleAiBtn">설정</button>
+  </div>
+
+  <div class="card hidden" id="aiSettingsCard">
+    <h2 class="section-title">🤖 OpenRouter AI 설정</h2>
+    <div class="field">
+      <label for="orApiKey">OpenRouter API Key (sk-or-v1-...)</label>
+      <input type="password" id="orApiKey" placeholder="sk-or-v1-...">
+    </div>
+    <div class="row">
+      <div class="field">
+        <label for="orModel">사용할 모델</label>
+        <select id="orModel">
+          <option value="google/gemini-2.5-flash">Google Gemini 2.5 Flash (추천)</option>
+          <option value="google/gemini-2.0-flash-001">Google Gemini 2.0 Flash</option>
+          <option value="openai/gpt-4o-mini">OpenAI GPT-4o mini</option>
+          <option value="anthropic/claude-3.5-haiku">Claude 3.5 Haiku</option>
+          <option value="custom">직접 입력...</option>
+        </select>
+      </div>
+      <div class="field hidden" id="customModelWrap">
+        <label for="orCustomModel">모델 ID 직접 입력</label>
+        <input type="text" id="orCustomModel" placeholder="예: qwen/qwen-2.5-72b-instruct">
+      </div>
+    </div>
+    <button type="button" class="btn btn-primary" id="saveAiBtn">저장하기</button>
+  </div>
+
   <div id="homeView">
     <div class="card">
-      <h2 class="section-title">📂 파일 올려서 문제 만들기</h2>
+      <h2 class="section-title">📂 파일 올려서 시험문제 만들기</h2>
       <label class="upload-zone" id="uploadZone">
         <input type="file" id="fileInput" accept=".txt,.md,.pdf,.docx,.hwpx,.csv,.tsv">
         <div class="upload-main" id="fileLabel">여기를 눌러 공부 파일 선택</div>
@@ -159,9 +197,9 @@
         <div class="field">
           <label for="quizMode">문제 유형</label>
           <select id="quizMode">
-            <option value="mix">혼합 (추천)</option>
-            <option value="cloze">빈칸 채우기</option>
+            <option value="mix">혼합 (객관식·빈칸·서답·서술)</option>
             <option value="mcq">4지선다 객관식</option>
+            <option value="cloze">빈칸 채우기</option>
             <option value="short_answer">서답형 (단답 입력)</option>
             <option value="short">서술형 (개념 서술)</option>
           </select>
@@ -188,7 +226,7 @@
       </div>
 
       <div id="formError" class="error-box hidden"></div>
-      <button type="button" class="btn btn-primary" id="generateBtn">✨ 문제 만들기</button>
+      <button type="button" class="btn btn-primary" id="generateBtn">✨ AI로 시험문제 만들기</button>
     </div>
 
     <div class="card" style="margin-top: 16px;">
@@ -223,7 +261,10 @@
 </div>
 
 <script>
-  const STORAGE_KEY = "study_quiz_decks_v1";
+  const STORAGE_KEY = "study_quiz_decks_v2";
+  const AI_KEY_STORAGE = "study_quiz_openrouter_key";
+  const AI_MODEL_STORAGE = "study_quiz_openrouter_model";
+
   if (window.pdfjsLib) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
   }
@@ -233,39 +274,9 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) return JSON.parse(raw);
     } catch (_) {}
-    const seed = [{
-      id: Date.now(),
-      title: "샘플: 사용법 2문제",
-      source_name: "기본 샘플",
-      last_score: null,
-      last_total: null,
-      wrong_indices: [],
-      questions: [
-        {
-          type: "mcq",
-          question: "이 웹앱에서 파일을 올리면 자동으로 만들어지는 문제 유형이 아닌 것은?",
-          choices: ["빈칸 채우기", "4지선다 객관식", "서답형 · 서술형", "음성 받아쓰기"],
-          answer: 3,
-          explanation: "HWPX, PDF, DOCX, TXT, MD, CSV 파일을 올리면 객관식·빈칸·서답형·서술형 문제를 바로 만들어 줘요."
-        },
-        {
-          type: "short_answer",
-          question: "문제를 풀다가 틀린 문제는 자동으로 어디에 모여 다시 풀 수 있나요?",
-          choices: [],
-          answer: 0,
-          answer_text: "오답 노트",
-          keywords: ["오답", "오답노트"],
-          explanation: "틀린 문제는 자동으로 오답 노트에 저장되고, 맞히면 목록에서 빠집니다."
-        }
-      ]
-    }];
-    saveDecks(seed);
-    return seed;
+    return [];
   }
-
-  function saveDecks(decks) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(decks));
-  }
+  function saveDecks(d) { localStorage.setItem(STORAGE_KEY, JSON.stringify(d)); }
 
   let decks = loadDecks();
   let selectedFile = null;
@@ -281,12 +292,55 @@
   const $ = (id) => document.getElementById(id);
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
 
+  function getAiConfig() {
+    return {
+      key: (localStorage.getItem(AI_KEY_STORAGE) || "").trim(),
+      model: (localStorage.getItem(AI_MODEL_STORAGE) || "google/gemini-2.5-flash").trim(),
+    };
+  }
+
+  function refreshAiBar() {
+    const cfg = getAiConfig();
+    if (cfg.key) {
+      $("aiStatusText").textContent = `🤖 OpenRouter 연결됨`;
+      $("aiSubText").textContent = `모델: ${cfg.model}`;
+      $("orApiKey").value = cfg.key;
+    } else {
+      $("aiStatusText").textContent = `🤖 OpenRouter AI 연결 필요`;
+      $("aiSubText").textContent = `위 '설정'을 눌러 API 키를 입력해 주세요 (브라우저에만 저장)`;
+      $("aiSettingsCard").classList.remove("hidden");
+    }
+    const presetOpts = Array.from($("orModel").options).map((o) => o.value);
+    if (presetOpts.includes(cfg.model)) {
+      $("orModel").value = cfg.model;
+      $("customModelWrap").classList.add("hidden");
+    } else {
+      $("orModel").value = "custom";
+      $("orCustomModel").value = cfg.model;
+      $("customModelWrap").classList.remove("hidden");
+    }
+  }
+
+  $("toggleAiBtn").addEventListener("click", () => $("aiSettingsCard").classList.toggle("hidden"));
+  $("orModel").addEventListener("change", () => {
+    $("customModelWrap").classList.toggle("hidden", $("orModel").value !== "custom");
+  });
+  $("saveAiBtn").addEventListener("click", () => {
+    const key = $("orApiKey").value.trim();
+    const model = $("orModel").value === "custom" ? $("orCustomModel").value.trim() : $("orModel").value;
+    if (key) localStorage.setItem(AI_KEY_STORAGE, key);
+    else localStorage.removeItem(AI_KEY_STORAGE);
+    if (model) localStorage.setItem(AI_MODEL_STORAGE, model);
+    $("aiSettingsCard").classList.add("hidden");
+    refreshAiBar();
+  });
+
   function renderHome() {
     const totalWrong = decks.reduce((acc, d) => acc + (d.wrong_indices ? d.wrong_indices.length : 0), 0);
     $("headerStats").textContent = `${decks.length}세트 · 오답 ${totalWrong}`;
     const list = $("deckList");
     if (!decks.length) {
-      list.innerHTML = `<div style="color:var(--muted);font-size:14px;text-align:center;padding:18px 0;">아직 만든 문제집이 없어요. 위에서 파일을 올려 보세요!</div>`;
+      list.innerHTML = `<div style="color:var(--muted);font-size:14px;text-align:center;padding:18px 0;">아직 만든 문제집이 없어요. OpenRouter 키를 넣고 파일을 올려 보세요!</div>`;
       return;
     }
     list.innerHTML = decks.map((d) => {
@@ -298,6 +352,7 @@
         <div class="deck-item">
           <div class="deck-title">${escapeHtml(d.title)}</div>
           <div class="deck-meta">
+            <span class="badge badge-ai">AI 출제</span>
             <span class="badge">${d.questions.length}문제</span>
             <span class="badge">${escapeHtml(d.source_name || "직접 입력")}</span>
             ${sb}${wb}
@@ -316,11 +371,8 @@
     const ext = (file.name.split(".").pop() || "").toLowerCase();
     const buf = await file.arrayBuffer();
     if (["txt", "md", "csv", "tsv", "log"].includes(ext)) {
-      try {
-        return new TextDecoder("utf-8", { fatal: true }).decode(buf);
-      } catch (_) {
-        return new TextDecoder("euc-kr").decode(buf);
-      }
+      try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+      catch (_) { return new TextDecoder("euc-kr").decode(buf); }
     }
     if (ext === "pdf") {
       if (!window.pdfjsLib) throw new Error("PDF 리더 로딩 중이에요. 잠시 후 다시 눌러 주세요.");
@@ -365,110 +417,77 @@
     throw new Error("지원하지 않는 형식이에요. (HWPX, PDF, DOCX, TXT, MD, CSV 지원)");
   }
 
-  function shuffle(arr) {
-    for (let i = arr.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [arr[i], arr[j]] = [arr[j], arr[i]];
+  async function callOpenRouter(messages, maxTokens = 4000) {
+    const cfg = getAiConfig();
+    if (!cfg.key) throw new Error("먼저 위 '설정'에서 OpenRouter API 키를 입력해 주세요!");
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${cfg.key}`,
+        "HTTP-Referer": location.href,
+        "X-Title": "Study Quiz App"
+      },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages,
+        temperature: 0.3,
+        max_tokens: maxTokens
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error?.message || `OpenRouter 오류 (${res.status})`);
     }
-    return arr;
+    return data.choices?.[0]?.message?.content || "";
   }
 
-  function generateQuestions(text, maxCount, mode) {
-    const isGarbage = (s) => {
-      if (!s || s.includes("\uFFFD")) return true;
-      const cleanChars = (s.match(/[가-힣A-Za-z0-9\s.,?!:;()\-]/g) || []).length;
-      if (cleanChars / s.length < 0.7) return true;
-      if (/(HYPERLINK|MERGEFORMAT|TOC \\o|PAGEREF|FORMTEXT)/i.test(s)) return true;
-      return false;
-    };
-    const lines = text.split(/\r?\n/).map((l) => l.replace(/\s+/g, " ").replace(/^[-*•·\d]+[\.\)\]:\s]+/, "").trim()).filter((l) => l.length >= 8 && !isGarbage(l));
-    const pairs = [];
-    const seenTerms = new Set();
-    const re1 = /^(.{2,35}?)\s*[:：]\s*(.{4,160})$/;
-    const re2 = /^(.{2,35}?)\s+[-–—]\s+(.{4,160})$/;
-    const re3 = /^(.{2,30}?)(?:은|는|이란|란)\s+(.{6,160}?)(?:이다|다|임|함)\.?$/;
-    for (const line of lines) {
-      const m = line.match(re1) || line.match(re2) || line.match(re3);
-      if (m) {
-        const term = m[1].replace(/^[\[\]()\"']+|[\[\]()\"']+$/g, "").trim();
-        const desc = m[2].trim();
-        if (term.length >= 2 && term.length <= 32 && desc.length >= 4 && !seenTerms.has(term.toLowerCase())) {
-          seenTerms.add(term.toLowerCase());
-          pairs.push({ term, desc, raw: line });
-        }
-      }
-    }
-    const sents = [];
-    for (const line of lines) {
-      for (const p of line.split(/(?<=[.!?다요])\s+/)) {
-        const s = p.trim();
-        if (s.length >= 16 && s.length <= 180) sents.push(s);
-      }
-    }
-    const stop = new Set(["그리고","하지만","그러나","따라서","때문에","대해서","통해서","위해서","있는","없는","하는","되는","이다","있다","없다","한다","된다","가장","매우","모든"]);
-    const pickTarget = (s) => {
-      const qm = s.match(/['\"「『\[]([^'\"」』\]]{2,20})['\"」』\]]/);
-      if (qm) return qm[1];
-      const nm = s.match(/\b\d+(?:[.,]\d+)?(?:%|년|월|일|세|원|개|명|배|위)?\b/);
-      if (nm) return nm[0];
-      const words = (s.match(/[가-힣A-Za-z]{2,14}/g) || []).filter((w) => !stop.has(w)).sort((a, b) => b.length - a.length);
-      return words[0] || null;
-    };
-    const poolTerms = pairs.map((p) => p.term);
-    for (const s of sents) { const t = pickTarget(s); if (t && !poolTerms.includes(t)) poolTerms.push(t); }
-    const makeDistractors = (correct) => {
-      const others = shuffle(poolTerms.filter((t) => t.toLowerCase() !== correct.toLowerCase() && t.length <= 32));
-      const out = [];
-      for (const o of others) { if (!out.includes(o)) out.push(o); if (out.length === 3) break; }
-      for (const fb of ["해당 없음", "기타 개념", "반대 개념", "예외 사항"]) {
-        if (out.length === 3) break;
-        if (fb !== correct && !out.includes(fb)) out.push(fb);
-      }
-      return out;
-    };
+  function parseJsonBlock(text) {
+    const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const raw = (fenced ? fenced[1] : text).trim();
+    const start = raw.search(/[\[{]/);
+    const end = Math.max(raw.lastIndexOf("]"), raw.lastIndexOf("}"));
+    if (start < 0 || end < 0) throw new Error("AI 응답 형식을 해석하지 못했어요. 다시 시도해 주세요.");
+    return JSON.parse(raw.slice(start, end + 1));
+  }
 
-    const qs = [];
-    const used = new Set();
-    if (mode === "mix" || mode === "mcq") {
-      for (const p of pairs) {
-        const qt = `다음 설명에 해당하는 것은?\n“${p.desc}”`;
-        if (used.has(qt)) continue;
-        used.add(qt);
-        const choices = shuffle([p.term, ...makeDistractors(p.term)]);
-        qs.push({ type: "mcq", question: qt, choices, answer: choices.indexOf(p.term), explanation: p.raw });
-      }
-    }
-    if (mode === "mix" || mode === "cloze") {
-      for (const s of sents) {
-        const t = pickTarget(s);
-        if (!t || !s.includes(t)) continue;
-        const b = s.replace(t, "[   ?   ]");
-        if (used.has(b)) continue;
-        used.add(b);
-        const choices = shuffle([t, ...makeDistractors(t)]);
-        qs.push({ type: "cloze", question: `빈칸에 알맞은 말은?\n${b}`, choices, answer: choices.indexOf(t), explanation: s });
-      }
-    }
-    if (mode === "mix" || mode === "short_answer") {
-      for (const s of sents) {
-        const t = pickTarget(s);
-        if (!t || !s.includes(t)) continue;
-        const qt = `빈칸에 들어갈 말을 직접 입력해 보세요.\n${s.replace(t, "[      ]")}`;
-        if (used.has(qt)) continue;
-        used.add(qt);
-        qs.push({ type: "short_answer", question: qt, choices: [], answer: 0, answer_text: t, keywords: [t], explanation: s });
-      }
-    }
-    if (mode === "mix" || mode === "short") {
-      for (const p of pairs) {
-        const qt = `다음 개념을 직접 서술해 보세요.\n「${p.term}」`;
-        if (used.has(qt)) continue;
-        used.add(qt);
-        const kws = (p.desc.match(/[가-힣A-Za-z0-9]{2,14}/g) || []).slice(0, 5);
-        qs.push({ type: "short", question: qt, choices: [], answer: 0, answer_text: p.desc, keywords: kws.length ? kws : [p.term], explanation: p.raw });
-      }
-    }
-    return shuffle(qs).slice(0, maxCount);
+  async function generateQuestionsWithAI(text, count, mode) {
+    const modeDesc = {
+      mix: "4지선다 객관식(mcq), 빈칸 채우기(cloze), 서답형 단답(short_answer), 서술형(short)을 골고루 섞어서",
+      mcq: "모두 4지선다 객관식(mcq)으로",
+      cloze: "모두 4지선다 빈칸 채우기(cloze)로",
+      short_answer: "모두 단답을 직접 입력하는 서답형(short_answer)으로",
+      short: "모두 핵심 이유나 개념을 직접 서술하는 서술형(short)으로"
+    }[mode] || "다양한 유형으로";
+
+    const clipped = text.slice(0, 28000);
+    const systemPrompt = `너는 한국 고등학교·대학교 시험 출제 전문 교사다.
+사용자가 올린 학습 자료를 읽고, **실제 시험에 출제될 만한 핵심 개념·원리·원인/결과·비교·응용 문제**만 정확히 ${count}문제 출제하라.
+절대 지켜야 할 규칙:
+1. 단순 제목, 목차, 페이지 번호, 의미 없는 라벨을 문제로 만들지 마라.
+2. 객관식(mcq)과 빈칸(cloze)은 4개의 보기(choices)가 모두 그럴듯해야 하며 정답 인덱스(answer: 0~3)가 정확해야 한다.
+3. 서답형(short_answer)과 서술형(short)은 choices를 빈 배열([])로 두고 answer_text에 모범 답안을 명확히 적어라.
+4. 모든 문제에는 학생이 이해하기 쉬운 해설(explanation)을 넣어라.
+5. 반드시 아래 JSON 배열 형식으로만 응답하라(다른 설명 금지).
+[
+  {
+    "type": "mcq" | "cloze" | "short_answer" | "short",
+    "question": "문제 본문",
+    "choices": ["보기1", "보기2", "보기3", "보기4"],
+    "answer": 0,
+    "answer_text": "서답/서술형 모범답안(객관식이면 빈 문자열)",
+    "explanation": "해설"
+  }
+]`;
+
+    const userPrompt = `다음 자료에서 ${modeDesc} 총 ${count}문제를 출제해 줘.\n\n---\n${clipped}`;
+    const reply = await callOpenRouter([
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt }
+    ]);
+    const parsed = parseJsonBlock(reply);
+    if (!Array.isArray(parsed) || !parsed.length) throw new Error("생성된 문제가 없어요.");
+    return parsed;
   }
 
   $("fileInput").addEventListener("change", (e) => {
@@ -495,12 +514,11 @@
       return;
     }
     const btn = $("generateBtn");
-    btn.disabled = true; btn.textContent = "⏳ 문제 만드는 중...";
+    btn.disabled = true; btn.textContent = "🤖 AI가 시험문제 출제하는 중...";
     try {
       const rawText = selectedFile ? await extractText(selectedFile) : paste;
       if (rawText.trim().length < 20) throw new Error("내용이 너무 짧아요. 최소 몇 문장 이상 올려 주세요!");
-      const questions = generateQuestions(rawText, Number($("quizCount").value), $("quizMode").value);
-      if (!questions.length) throw new Error("문제를 만들 만한 문장을 찾지 못했어요.");
+      const questions = await generateQuestionsWithAI(rawText, Number($("quizCount").value), $("quizMode").value);
       const title = $("deckTitle").value.trim() || (selectedFile ? selectedFile.name.replace(/\.[^.]+$/, "") : rawText.trim().split(/\r?\n/)[0].slice(0, 24));
       const newDeck = {
         id: Date.now(),
@@ -521,7 +539,7 @@
       $("formError").textContent = err.message || "문제를 만들지 못했어요.";
       $("formError").classList.remove("hidden");
     } finally {
-      btn.disabled = false; btn.textContent = "✨ 문제 만들기";
+      btn.disabled = false; btn.textContent = "✨ AI로 시험문제 만들기";
     }
   });
 
@@ -560,8 +578,8 @@
     $("explainBox").classList.add("hidden"); $("nextBtn").classList.add("hidden");
     $("nextBtn").textContent = curPos + 1 === total ? "결과 보기 →" : "다음 문제 →";
     if (q.type === "short" || q.type === "short_answer") {
-      const ph = q.type === "short_answer" ? "정답 단어나 숫자를 입력하세요..." : "답이나 핵심 내용을 직접 서술해 보세요...";
-      $("choicesBox").innerHTML = `<textarea id="shortInput" placeholder="${ph}"></textarea><button type="button" class="btn btn-primary" id="shortSubmitBtn" style="margin-top:6px;" onclick="submitShort()">답안 확인하기</button>`;
+      const ph = q.type === "short_answer" ? "정답 단어나 숫자를 입력하세요..." : "핵심 개념이나 이유를 서술해 보세요...";
+      $("choicesBox").innerHTML = `<textarea id="shortInput" placeholder="${ph}"></textarea><button type="button" class="btn btn-primary" id="shortSubmitBtn" style="margin-top:6px;" onclick="submitShort()">🤖 AI 채점하기</button>`;
       return;
     }
     $("choicesBox").innerHTML = q.choices.map((c, idx) => `<button type="button" class="choice-btn" onclick="pickChoice(${idx})"><span class="choice-num">${idx + 1}</span><span>${escapeHtml(c)}</span></button>`).join("");
@@ -581,31 +599,40 @@
     $("explainBox").classList.remove("hidden"); $("nextBtn").classList.remove("hidden");
   };
 
-  window.submitShort = () => {
+  window.submitShort = async () => {
     if (answeredCurrent) return;
     const input = $("shortInput"), userAns = (input ? input.value : "").trim();
     if (!userAns) return;
-    answeredCurrent = true;
+    const btn = $("shortSubmitBtn");
     if (input) input.disabled = true;
-    if ($("shortSubmitBtn")) $("shortSubmitBtn").classList.add("hidden");
-    const item = activeQueue[curPos], q = item.q;
-    const norm = (s) => s.toLowerCase().replace(/[\s.,?!()\[\]'"`~·\-]/g, "");
-    const uNorm = norm(userAns), aNorm = norm(q.answer_text || "");
-    const kws = (q.keywords || []).filter(Boolean);
-    const hits = kws.filter((k) => uNorm.includes(norm(k)));
-    const isCorrect = (aNorm && (uNorm === aNorm || (q.type === "short_answer" && uNorm.includes(aNorm)))) || (kws.length > 0 && hits.length >= Math.max(1, Math.ceil(kws.length / 2)));
+    if (btn) { btn.disabled = true; btn.textContent = "🤖 AI가 채점하는 중..."; }
 
-    if (isCorrect) {
-      score++;
-      clearedOrigIndices.push(item.origIdx);
-    } else {
-      wrongOrigIndices.push(item.origIdx);
+    const item = activeQueue[curPos], q = item.q;
+    let isCorrect = false;
+    let feedback = "";
+
+    try {
+      const gradeReply = await callOpenRouter([
+        { role: "system", content: "너는 공정한 시험 채점자다. 학생의 답안이 모범 답안의 핵심 의미를 정확히 맞혔으면 correct: true, 핵심이 틀렸거나 빠졌으면 correct: false로 채점하고 1~2문장 피드백을 JSON으로만 답하라: {\"correct\": true/false, \"feedback\": \"...\"}" },
+        { role: "user", content: `문제: ${q.question}\n모범 답안: ${q.answer_text}\n학생 답안: ${userAns}` }
+      ], 400);
+      const parsed = parseJsonBlock(gradeReply);
+      isCorrect = Boolean(parsed.correct);
+      feedback = parsed.feedback || "";
+    } catch (_) {
+      const norm = (s) => s.toLowerCase().replace(/[\s.,?!()\[\]'"`~·\-]/g, "");
+      isCorrect = norm(userAns) === norm(q.answer_text || "");
     }
+
+    answeredCurrent = true;
+    if (btn) btn.classList.add("hidden");
+    if (isCorrect) { score++; clearedOrigIndices.push(item.origIdx); } else { wrongOrigIndices.push(item.origIdx); }
 
     $("explainBox").innerHTML = `
       <div style="font-weight:800;font-size:15px;color:${isCorrect ? "var(--ok)" : "var(--bad)"};margin-bottom:6px;">
         ${isCorrect ? "✓ 정답이에요!" : "✕ 오답이에요 (오답 노트에 자동 저장됨)"}
       </div>
+      ${feedback ? `<div style="margin-bottom:6px;">${escapeHtml(feedback)}</div>` : ""}
       <div style="font-weight:700;margin-bottom:4px;">모범 답안: ${escapeHtml(q.answer_text || "")}</div>
       <div style="color:var(--muted);">${escapeHtml(q.explanation || "")}</div>`;
     $("explainBox").classList.remove("hidden");
@@ -631,6 +658,8 @@
   function goHome() { $("quizView").classList.add("hidden"); $("homeView").classList.remove("hidden"); renderHome(); }
   $("quitQuizBtn").addEventListener("click", goHome);
   $("backHomeBtn").addEventListener("click", goHome);
+
+  refreshAiBar();
   renderHome();
 </script>
 </body>
