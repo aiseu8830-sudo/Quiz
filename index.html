@@ -182,10 +182,6 @@
             <option value="20">20문제</option>
           </select>
         </div>
-        <div class="field">
-          <label for="pageRange">PDF 쪽수 (선택)</label>
-          <input type="text" id="pageRange" placeholder="예: 1-15 (비우면 자동)">
-        </div>
       </div>
 
       <div style="margin-top: 6px;">
@@ -234,8 +230,11 @@
 <script>
   const PROXY_URL = "https://quiz-aiseu8830-3896s-projects.vercel.app/api/chat";
   // 텍스트는 Groq(무료, 빠름) 우선 -> 실패하면 OpenRouter 무료(:free) 모델로 폴백.
-  // 이미지(스캔 PDF)는 Groq에 비전 모델이 없어 OpenRouter 무료 비전 모델을 쓴다.
+  // 이미지(스캔 PDF)는 Google AI Studio(Gemini 무료 티어, 보통 3~6초) 우선 -> 실패하면 OpenRouter 무료 비전 모델.
   const MODEL_VISION = [
+    "gemini/gemini-3.5-flash-lite",
+    "gemini/gemini-3.1-flash-lite",
+    "gemini/gemini-4-hydrogen",
     "google/gemma-4-31b-it:free",
     "particle-ai/particle-1:free",
     "nvidia/nemotron-3.5-super-vl:free",
@@ -313,23 +312,6 @@
     }).join("");
   }
 
-  function parsePageRange(raw, total) {
-    const s = (raw || "").trim();
-    if (!s) return [1, Math.min(total, 25)];
-    const m = s.match(/^(\d+)\s*[-~]\s*(\d+)$/);
-    if (m) {
-      const a = Math.max(1, Math.min(Number(m[1]), total));
-      const b = Math.max(a, Math.min(Number(m[2]), total));
-      return [a, Math.min(b, a + 29)];
-    }
-    const single = Number(s);
-    if (single >= 1) {
-      const a = Math.min(single, total);
-      return [a, Math.min(a + 14, total)];
-    }
-    return [1, Math.min(total, 25)];
-  }
-
   async function extractText(file, onProgress) {
     const ext = (file.name.split(".").pop() || "").toLowerCase();
     if (onProgress) onProgress("📂 파일 불러오는 중...");
@@ -347,7 +329,8 @@
         cMapPacked: true,
         standardFontDataUrl: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/",
       }).promise;
-      const [startPage, endPage] = parsePageRange($("pageRange")?.value, pdf.numPages);
+      // 앞에서부터 최대 25쪽까지만 읽고, 15,000자가 모이면 바로 멈춰서 빠르게 넘어간다.
+      const [startPage, endPage] = [1, Math.min(pdf.numPages, 25)];
       let out = [];
       let totalChars = 0;
       for (let p = startPage; p <= endPage; p++) {
