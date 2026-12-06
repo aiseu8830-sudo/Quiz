@@ -3,8 +3,11 @@ const ALLOWED_ORIGINS = new Set([
   "https://quiz-aiseu8830-3896s-projects.vercel.app",
 ]);
 
-// 모델 이름 앞에 "groq/"가 붙으면 Groq, 아니면 OpenRouter로 보낸다.
-// 예: "groq/openai/gpt-oss-120b" -> Groq의 "openai/gpt-oss-120b"
+// 모델 이름 접두사로 제공자를 고른다.
+// "gemini/..." -> Google AI Studio(무료 티어), "groq/..." -> Groq, 그 외 -> OpenRouter.
+// 예: "gemini/gemini-3.5-flash-lite" -> Google의 "gemini-3.5-flash-lite"
+const GEMINI_PREFIX = "gemini/";
+const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 const GROQ_PREFIX = "groq/";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -33,8 +36,11 @@ export default async function handler(req, res) {
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
     const requested = String(body.model || DEFAULT_MODEL);
-    const useGroq = requested.startsWith(GROQ_PREFIX);
-    const model = useGroq ? requested.slice(GROQ_PREFIX.length) : requested;
+    const useGemini = requested.startsWith(GEMINI_PREFIX);
+    const useGroq = !useGemini && requested.startsWith(GROQ_PREFIX);
+    const model = useGemini
+      ? requested.slice(GEMINI_PREFIX.length)
+      : (useGroq ? requested.slice(GROQ_PREFIX.length) : requested);
     const maxTokens = Math.min(Number(body.max_tokens) || 6000, 8192);
 
     const messages = Array.isArray(body.messages) ? body.messages.slice(0, 6) : [];
@@ -43,7 +49,18 @@ export default async function handler(req, res) {
     let headers;
     const payload = { model, messages, temperature: 0.3 };
 
-    if (useGroq) {
+    if (useGemini) {
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(500).json({ error: "GEMINI_API_KEY is not configured" });
+      }
+      url = GEMINI_URL;
+      headers = {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${apiKey}`,
+      };
+      payload.max_tokens = maxTokens;
+    } else if (useGroq) {
       const apiKey = process.env.GROQ_API_KEY;
       if (!apiKey) {
         return res.status(500).json({ error: "GROQ_API_KEY is not configured" });
