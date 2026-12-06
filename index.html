@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>나만의 문제집</title>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  :root {
+    --bg: #FAF7F0;
+    --surface: #FFFFFF;
+    --surface-2: #F3EFE4;
+    --ink: #1C2434;
+    --muted: #687082;
+    --border: #E5DFD0;
+    --accent: #24478F;
+    --accent-soft: #EBF0FA;
+    --amber: #D97706;
+    --amber-soft: #FEF3C7;
+    --ok: #059669;
+    --ok-soft: #D1FAE5;
+    --bad: #DC2626;
+    --bad-soft: #FEE2E2;
+    --shadow: 0 2px 10px rgba(28, 36, 52, 0.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151C;
+      --surface: #1B202B;
+      --surface-2: #242A38;
+      --ink: #F1F4F9;
+      --muted: #9AA3B5;
+      --border: #2E3648;
+      --accent: #6B9BFF;
+      --accent-soft: #1E2C4A;
+      --amber: #FBBF24;
+      --amber-soft: #3B2E12;
+      --ok: #34D399;
+      --ok-soft: #11382B;
+      --bad: #F87171;
+      --bad-soft: #3F191D;
+      --shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif;
+    line-height: 1.5;
+    overflow-x: hidden;
+  }
+  body {
+    background-image: radial-gradient(var(--border) 1px, transparent 1px);
+    background-size: 20px 20px;
+    padding: 16px 16px calc(28px + env(safe-area-inset-bottom));
+  }
+  .wrap { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  .header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 2px; }
+  .brand-title { font-size: 24px; font-weight: 800; margin: 0; letter-spacing: -0.3px; }
+  .stat-pill {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px; font-weight: 600;
+    background: var(--surface); border: 1px solid var(--border);
+    padding: 6px 10px; border-radius: 999px; color: var(--muted); white-space: nowrap;
+  }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 18px; box-shadow: var(--shadow); }
+  .section-title { font-size: 18px; font-weight: 800; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  .upload-zone {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    border: 2px dashed var(--border); background: var(--surface-2);
+    border-radius: 14px; padding: 20px 14px; text-align: center; cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .upload-zone:hover, .upload-zone.has-file { border-color: var(--accent); background: var(--accent-soft); }
+  .upload-zone input[type="file"] { display: none; }
+  .upload-main { font-weight: 700; font-size: 15px; }
+  .upload-sub { font-size: 12px; color: var(--muted); }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .field label { font-size: 12px; font-weight: 600; color: var(--muted); }
+  input[type="text"], select, textarea {
+    width: 100%; min-width: 0; background: var(--surface-2); color: var(--ink);
+    border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 14px; font-family: inherit;
+  }
+  textarea { min-height: 96px; resize: vertical; }
+  .toggle-link { background: none; border: none; color: var(--accent); font-size: 13px; font-weight: 600; padding: 8px 0 0; cursor: pointer; text-align: left; }
+  .btn {
+    appearance: none; border: none; border-radius: 12px; padding: 12px 16px;
+    font-size: 15px; font-weight: 700; font-family: inherit; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .btn:active { transform: scale(0.98); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); color: #FFF; width: 100%; margin-top: 14px; }
+  .btn-soft { background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); }
+  .btn-amber { background: var(--amber-soft); color: var(--amber); }
+  .btn-danger { background: var(--bad-soft); color: var(--bad); }
+  .btn-sm { padding: 8px 12px; font-size: 13px; border-radius: 10px; }
+  .error-box { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); font-size: 13px; font-weight: 600; }
+  .deck-list { display: flex; flex-direction: column; gap: 10px; }
+  .deck-item { border: 1px solid var(--border); border-radius: 14px; padding: 14px; background: var(--surface); display: flex; flex-direction: column; gap: 10px; }
+  .deck-title { font-weight: 700; font-size: 16px; word-break: break-word; }
+  .deck-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--muted); }
+  .badge { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+  .badge-wrong { background: var(--bad-soft); color: var(--bad); }
+  .badge-score { background: var(--ok-soft); color: var(--ok); }
+  .deck-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .deck-actions .btn-play { flex: 1; min-width: 110px; background: var(--accent); color: #FFF; }
+  .quiz-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .progress-wrap { height: 8px; background: var(--surface-2); border-radius: 999px; overflow: hidden; margin: 12px 0; }
+  .progress-bar { height: 100%; background: var(--accent); transition: width 0.25s ease; }
+  .q-type { display: inline-block; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); margin-bottom: 10px; }
+  .q-text { font-size: 17px; font-weight: 700; white-space: pre-line; margin: 0 0 16px; word-break: keep-all; }
+  .choices { display: flex; flex-direction: column; gap: 10px; }
+  .choice-btn {
+    width: 100%; text-align: left; padding: 13px 14px; border-radius: 12px;
+    border: 1.5px solid var(--border); background: var(--surface-2); color: var(--ink);
+    font-size: 15px; font-weight: 600; font-family: inherit; cursor: pointer;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .choice-num {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+    width: 24px; height: 24px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border);
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .choice-btn.correct { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+  .choice-btn.wrong { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
+  .explain-box { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); border-left: 4px solid var(--accent); font-size: 13.5px; }
+  .result-score { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 40px; font-weight: 800; text-align: center; margin: 8px 0; color: var(--accent); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <h1 class="brand-title">📝 나만의 문제집</h1>
+    <div class="stat-pill" id="headerStats">0세트</div>
+  </div>
+
+  <div id="homeView">
+    <div class="card">
+      <h2 class="section-title">📂 파일 올려서 문제 만들기</h2>
+      <label class="upload-zone" id="uploadZone">
+        <input type="file" id="fileInput" accept=".txt,.md,.pdf,.docx,.hwpx,.csv,.tsv">
+        <div class="upload-main" id="fileLabel">여기를 눌러 공부 파일 선택</div>
+        <div class="upload-sub">HWPX · PDF · DOCX · TXT · MD · CSV (용량 제한 없음)</div>
+      </label>
+
+      <div class="row">
+        <div class="field">
+          <label for="deckTitle">문제집 이름 (선택)</label>
+          <input type="text" id="deckTitle" placeholder="예: 한국사 3단원">
+        </div>
+        <div class="field">
+          <label for="quizMode">문제 유형</label>
+          <select id="quizMode">
+            <option value="mix">혼합 (추천)</option>
+            <option value="cloze">빈칸 채우기</option>
+            <option value="mcq">4지선다 객관식</option>
+            <option value="short_answer">서답형 (단답 입력)</option>
+            <option value="short">서술형 (개념 서술)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="field">
+          <label for="quizCount">문제 수</label>
+          <select id="quizCount">
+            <option value="5">5문제</option>
+            <option value="10" selected>10문제</option>
+            <option value="15">15문제</option>
+            <option value="20">20문제</option>
+          </select>
+        </div>
+        <div class="field" style="justify-content: flex-end;">
+          <button type="button" class="toggle-link" id="togglePasteBtn">+ 글 직접 붙여넣기</button>
+        </div>
+      </div>
+
+      <div id="pasteWrap" class="hidden" style="margin-top: 10px;">
+        <textarea id="pasteText" placeholder="필기 내용, 단어장, 요약본을 그대로 붙여넣으세요."></textarea>
+      </div>
+
+      <div id="formError" class="error-box hidden"></div>
+      <button type="button" class="btn btn-primary" id="generateBtn">✨ 문제 만들기</button>
+    </div>
+
+    <div class="card" style="margin-top: 16px;">
+      <h2 class="section-title">📚 내 문제집 보관함</h2>
+      <div id="deckList" class="deck-list"></div>
+    </div>
+  </div>
+
+  <div id="quizView" class="card hidden">
+    <div class="quiz-head">
+      <button type="button" class="btn btn-soft btn-sm" id="quitQuizBtn">← 목록</button>
+      <div class="stat-pill" id="quizCounter">1 / 10</div>
+    </div>
+    <div class="progress-wrap"><div class="progress-bar" id="progressBar" style="width: 0%;"></div></div>
+    <div id="quizBody">
+      <span class="q-type" id="qTypeBadge">객관식</span>
+      <p class="q-text" id="qText"></p>
+      <div class="choices" id="choicesBox"></div>
+      <div class="explain-box hidden" id="explainBox"></div>
+      <button type="button" class="btn btn-primary hidden" id="nextBtn">다음 문제 →</button>
+    </div>
+    <div id="resultBody" class="hidden" style="text-align: center; padding: 12px 0;">
+      <div style="font-size: 14px; color: var(--muted); font-weight: 700;">학습 완료!</div>
+      <div class="result-score" id="resultScore">8 / 10</div>
+      <div id="resultMsg" style="font-size: 14px; color: var(--muted); margin-bottom: 18px;"></div>
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <button type="button" class="btn btn-amber hidden" id="retryWrongBtn">🔁 틀린 문제만 다시 풀기</button>
+        <button type="button" class="btn btn-primary" id="backHomeBtn" style="margin-top: 0;">목록으로 돌아가기</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const STORAGE_KEY = "study_quiz_decks_v1";
+  if (window.pdfjsLib) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  }
+
+  function loadDecks() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (_) {}
+    const seed = [{
+      id: Date.now(),
+      title: "샘플: 사용법 2문제",
+      source_name: "기본 샘플",
+      last_score: null,
+      last_total: null,
+      wrong_indices: [],
+      questions: [
+        {
+          type: "mcq",
+          question: "이 웹앱에서 파일을 올리면 자동으로 만들어지는 문제 유형이 아닌 것은?",
+          choices: ["빈칸 채우기", "4지선다 객관식", "서답형 · 서술형", "음성 받아쓰기"],
+          answer: 3,
+          explanation: "HWPX, PDF, DOCX, TXT, MD, CSV 파일을 올리면 객관식·빈칸·서답형·서술형 문제를 바로 만들어 줘요."
+        },
+        {
+          type: "short_answer",
+          question: "문제를 풀다가 틀린 문제는 자동으로 어디에 모여 다시 풀 수 있나요?",
+          choices: [],
+          answer: 0,
+          answer_text: "오답 노트",
+          keywords: ["오답", "오답노트"],
+          explanation: "틀린 문제는 자동으로 오답 노트에 저장되고, 맞히면 목록에서 빠집니다."
+        }
+      ]
+    }];
+    saveDecks(seed);
+    return seed;
+  }
+
+  function saveDecks(decks) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(decks));
+  }
+
+  let decks = loadDecks();
+  let selectedFile = null;
+  let confirmDeleteId = null;
+  let activeDeck = null;
+  let activeQueue = [];
+  let curPos = 0;
+  let score = 0;
+  let wrongOrigIndices = [];
+  let clearedOrigIndices = [];
+  let answeredCurrent = false;
+
+  const $ = (id) => document.getElementById(id);
+  const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+
+  function renderHome() {
+    const totalWrong = decks.reduce((acc, d) => acc + (d.wrong_indices ? d.wrong_indices.length : 0), 0);
+    $("headerStats").textContent = `${decks.length}세트 · 오답 ${totalWrong}`;
+    const list = $("deckList");
+    if (!decks.length) {
+      list.innerHTML = `<div style="color:var(--muted);font-size:14px;text-align:center;padding:18px 0;">아직 만든 문제집이 없어요. 위에서 파일을 올려 보세요!</div>`;
+      return;
+    }
+    list.innerHTML = decks.map((d) => {
+      const wc = (d.wrong_indices || []).length;
+      const sb = d.last_score != null ? `<span class="badge badge-score">최근 ${d.last_score}/${d.last_total}</span>` : "";
+      const wb = wc > 0 ? `<span class="badge badge-wrong">오답 ${wc}</span>` : "";
+      const dl = confirmDeleteId === d.id ? "정말 삭제?" : "삭제";
+      return `
+        <div class="deck-item">
+          <div class="deck-title">${escapeHtml(d.title)}</div>
+          <div class="deck-meta">
+            <span class="badge">${d.questions.length}문제</span>
+            <span class="badge">${escapeHtml(d.source_name || "직접 입력")}</span>
+            ${sb}${wb}
+          </div>
+          <div class="deck-actions">
+            <button type="button" class="btn btn-sm btn-play" onclick="startQuiz(${d.id}, false)">▶ 전체 풀기</button>
+            ${wc > 0 ? `<button type="button" class="btn btn-sm btn-amber" onclick="startQuiz(${d.id}, true)">🔁 오답만 (${wc})</button>` : ""}
+            <button type="button" class="btn btn-sm ${confirmDeleteId === d.id ? "btn-danger" : "btn-soft"}" onclick="handleDelete(${d.id})">${dl}</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  async function extractText(file) {
+    const ext = (file.name.split(".").pop() || "").toLowerCase();
+    const buf = await file.arrayBuffer();
+    if (["txt", "md", "csv", "tsv", "log"].includes(ext)) {
+      return new TextDecoder("utf-8").decode(buf);
+    }
+    if (ext === "pdf") {
+      if (!window.pdfjsLib) throw new Error("PDF 리더 로딩 중이에요. 잠시 후 다시 눌러 주세요.");
+      const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+      let out = [];
+      for (let p = 1; p <= pdf.numPages; p++) {
+        const page = await pdf.getPage(p);
+        const content = await page.getTextContent();
+        out.push(content.items.map((it) => it.str).join(" "));
+      }
+      return out.join("\n");
+    }
+    if (ext === "docx") {
+      const zip = await JSZip.loadAsync(buf);
+      const xml = await zip.file("word/document.xml").async("string");
+      const doc = new DOMParser().parseFromString(xml, "text/xml");
+      const ps = Array.from(doc.getElementsByTagName("*")).filter((el) => el.localName === "p");
+      return ps.map((p) => p.textContent.trim()).filter(Boolean).join("\n");
+    }
+    if (ext === "hwpx") {
+      const zip = await JSZip.loadAsync(buf);
+      const secs = Object.keys(zip.files).filter((n) => /^Contents\/section\d+\.xml$/i.test(n)).sort();
+      let out = [];
+      for (const name of secs) {
+        const xml = await zip.file(name).async("string");
+        const doc = new DOMParser().parseFromString(xml, "text/xml");
+        const ps = Array.from(doc.getElementsByTagName("*")).filter((el) => el.localName === "p");
+        ps.forEach((p) => { const t = p.textContent.trim(); if (t) out.push(t); });
+      }
+      return out.join("\n");
+    }
+    throw new Error("지원하지 않는 형식이에요. (HWPX, PDF, DOCX, TXT, MD, CSV 지원)");
+  }
+
+  function shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  function generateQuestions(text, maxCount, mode) {
+    const lines = text.split(/\r?\n/).map((l) => l.replace(/\s+/g, " ").replace(/^[-*•·\d]+[\.\)\]:\s]+/, "").trim()).filter((l) => l.length >= 8);
+    const pairs = [];
+    const seenTerms = new Set();
+    const re1 = /^(.{2,35}?)\s*[:：]\s*(.{4,160})$/;
+    const re2 = /^(.{2,35}?)\s+[-–—]\s+(.{4,160})$/;
+    const re3 = /^(.{2,30}?)(?:은|는|이란|란)\s+(.{6,160}?)(?:이다|다|임|함)\.?$/;
+    for (const line of lines) {
+      const m = line.match(re1) || line.match(re2) || line.match(re3);
+      if (m) {
+        const term = m[1].replace(/^[\[\]()\"']+|[\[\]()\"']+$/g, "").trim();
+        const desc = m[2].trim();
+        if (term.length >= 2 && term.length <= 32 && desc.length >= 4 && !seenTerms.has(term.toLowerCase())) {
+          seenTerms.add(term.toLowerCase());
+          pairs.push({ term, desc, raw: line });
+        }
+      }
+    }
+    const sents = [];
+    for (const line of lines) {
+      for (const p of line.split(/(?<=[.!?다요])\s+/)) {
+        const s = p.trim();
+        if (s.length >= 16 && s.length <= 180) sents.push(s);
+      }
+    }
+    const stop = new Set(["그리고","하지만","그러나","따라서","때문에","대해서","통해서","위해서","있는","없는","하는","되는","이다","있다","없다","한다","된다","가장","매우","모든"]);
+    const pickTarget = (s) => {
+      const qm = s.match(/['\"「『\[]([^'\"」』\]]{2,20})['\"」』\]]/);
+      if (qm) return qm[1];
+      const nm = s.match(/\b\d+(?:[.,]\d+)?(?:%|년|월|일|세|원|개|명|배|위)?\b/);
+      if (nm) return nm[0];
+      const words = (s.match(/[가-힣A-Za-z]{2,14}/g) || []).filter((w) => !stop.has(w)).sort((a, b) => b.length - a.length);
+      return words[0] || null;
+    };
+    const poolTerms = pairs.map((p) => p.term);
+    for (const s of sents) { const t = pickTarget(s); if (t && !poolTerms.includes(t)) poolTerms.push(t); }
+    const makeDistractors = (correct) => {
+      const others = shuffle(poolTerms.filter((t) => t.toLowerCase() !== correct.toLowerCase() && t.length <= 32));
+      const out = [];
+      for (const o of others) { if (!out.includes(o)) out.push(o); if (out.length === 3) break; }
+      for (const fb of ["해당 없음", "기타 개념", "반대 개념", "예외 사항"]) {
+        if (out.length === 3) break;
+        if (fb !== correct && !out.includes(fb)) out.push(fb);
+      }
+      return out;
+    };
+
+    const qs = [];
+    const used = new Set();
+    if (mode === "mix" || mode === "mcq") {
+      for (const p of pairs) {
+        const qt = `다음 설명에 해당하는 것은?\n“${p.desc}”`;
+        if (used.has(qt)) continue;
+        used.add(qt);
+        const choices = shuffle([p.term, ...makeDistractors(p.term)]);
+        qs.push({ type: "mcq", question: qt, choices, answer: choices.indexOf(p.term), explanation: p.raw });
+      }
+    }
+    if (mode === "mix" || mode === "cloze") {
+      for (const s of sents) {
+        const t = pickTarget(s);
+        if (!t || !s.includes(t)) continue;
+        const b = s.replace(t, "[   ?   ]");
+        if (used.has(b)) continue;
+        used.add(b);
+        const choices = shuffle([t, ...makeDistractors(t)]);
+        qs.push({ type: "cloze", question: `빈칸에 알맞은 말은?\n${b}`, choices, answer: choices.indexOf(t), explanation: s });
+      }
+    }
+    if (mode === "mix" || mode === "short_answer") {
+      for (const s of sents) {
+        const t = pickTarget(s);
+        if (!t || !s.includes(t)) continue;
+        const qt = `빈칸에 들어갈 말을 직접 입력해 보세요.\n${s.replace(t, "[      ]")}`;
+        if (used.has(qt)) continue;
+        used.add(qt);
+        qs.push({ type: "short_answer", question: qt, choices: [], answer: 0, answer_text: t, keywords: [t], explanation: s });
+      }
+    }
+    if (mode === "mix" || mode === "short") {
+      for (const p of pairs) {
+        const qt = `다음 개념을 직접 서술해 보세요.\n「${p.term}」`;
+        if (used.has(qt)) continue;
+        used.add(qt);
+        const kws = (p.desc.match(/[가-힣A-Za-z0-9]{2,14}/g) || []).slice(0, 5);
+        qs.push({ type: "short", question: qt, choices: [], answer: 0, answer_text: p.desc, keywords: kws.length ? kws : [p.term], explanation: p.raw });
+      }
+    }
+    return shuffle(qs).slice(0, maxCount);
+  }
+
+  $("fileInput").addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    selectedFile = f || null;
+    if (f) {
+      $("fileLabel").textContent = `📄 ${f.name} (${Math.ceil(f.size / 1024)}KB)`;
+      $("uploadZone").classList.add("has-file");
+      if (!$("deckTitle").value.trim()) $("deckTitle").value = f.name.replace(/\.[^.]+$/, "");
+    } else {
+      $("fileLabel").textContent = "여기를 눌러 공부 파일 선택";
+      $("uploadZone").classList.remove("has-file");
+    }
+  });
+
+  $("togglePasteBtn").addEventListener("click", () => $("pasteWrap").classList.toggle("hidden"));
+
+  $("generateBtn").addEventListener("click", async () => {
+    $("formError").classList.add("hidden");
+    const paste = $("pasteText").value.trim();
+    if (!selectedFile && !paste) {
+      $("formError").textContent = "공부할 파일을 선택하거나 내용을 붙여넣어 주세요!";
+      $("formError").classList.remove("hidden");
+      return;
+    }
+    const btn = $("generateBtn");
+    btn.disabled = true; btn.textContent = "⏳ 문제 만드는 중...";
+    try {
+      const rawText = selectedFile ? await extractText(selectedFile) : paste;
+      if (rawText.trim().length < 20) throw new Error("내용이 너무 짧아요. 최소 몇 문장 이상 올려 주세요!");
+      const questions = generateQuestions(rawText, Number($("quizCount").value), $("quizMode").value);
+      if (!questions.length) throw new Error("문제를 만들 만한 문장을 찾지 못했어요.");
+      const title = $("deckTitle").value.trim() || (selectedFile ? selectedFile.name.replace(/\.[^.]+$/, "") : rawText.trim().split(/\r?\n/)[0].slice(0, 24));
+      const newDeck = {
+        id: Date.now(),
+        title,
+        source_name: selectedFile ? selectedFile.name : "직접 입력",
+        last_score: null,
+        last_total: null,
+        wrong_indices: [],
+        questions
+      };
+      decks.unshift(newDeck);
+      saveDecks(decks);
+      selectedFile = null; $("fileInput").value = ""; $("fileLabel").textContent = "여기를 눌러 공부 파일 선택";
+      $("uploadZone").classList.remove("has-file"); $("deckTitle").value = ""; $("pasteText").value = "";
+      renderHome();
+      startQuiz(newDeck.id, false);
+    } catch (err) {
+      $("formError").textContent = err.message || "문제를 만들지 못했어요.";
+      $("formError").classList.remove("hidden");
+    } finally {
+      btn.disabled = false; btn.textContent = "✨ 문제 만들기";
+    }
+  });
+
+  window.handleDelete = (id) => {
+    if (confirmDeleteId !== id) { confirmDeleteId = id; renderHome(); return; }
+    confirmDeleteId = null;
+    decks = decks.filter((d) => d.id !== id);
+    saveDecks(decks);
+    renderHome();
+  };
+
+  window.startQuiz = (id, wrongOnly) => {
+    const deck = decks.find((d) => d.id === id);
+    if (!deck) return;
+    activeDeck = deck;
+    const ws = new Set(deck.wrong_indices || []);
+    activeQueue = deck.questions.map((q, idx) => ({ origIdx: idx, q })).filter((it) => !wrongOnly || ws.has(it.origIdx));
+    if (!activeQueue.length) return;
+    curPos = 0; score = 0; wrongOrigIndices = []; clearedOrigIndices = [];
+    $("homeView").classList.add("hidden"); $("quizView").classList.remove("hidden");
+    $("quizBody").classList.remove("hidden"); $("resultBody").classList.add("hidden");
+    renderQuestion();
+  };
+
+  function typeLabel(t) {
+    return ({ cloze: "빈칸 채우기", short_answer: "서답형", short: "서술형", mcq: "객관식" })[t] || "객관식";
+  }
+
+  function renderQuestion() {
+    answeredCurrent = false;
+    const total = activeQueue.length, item = activeQueue[curPos], q = item.q;
+    $("quizCounter").textContent = `${curPos + 1} / ${total}`;
+    $("progressBar").style.width = `${Math.round((curPos / total) * 100)}%`;
+    $("qTypeBadge").textContent = typeLabel(q.type);
+    $("qText").textContent = q.question;
+    $("explainBox").classList.add("hidden"); $("nextBtn").classList.add("hidden");
+    $("nextBtn").textContent = curPos + 1 === total ? "결과 보기 →" : "다음 문제 →";
+    if (q.type === "short" || q.type === "short_answer") {
+      const ph = q.type === "short_answer" ? "정답 단어나 숫자를 입력하세요..." : "답이나 핵심 내용을 직접 서술해 보세요...";
+      $("choicesBox").innerHTML = `<textarea id="shortInput" placeholder="${ph}"></textarea><button type="button" class="btn btn-primary" id="shortSubmitBtn" style="margin-top:6px;" onclick="submitShort()">답안 확인하기</button>`;
+      return;
+    }
+    $("choicesBox").innerHTML = q.choices.map((c, idx) => `<button type="button" class="choice-btn" onclick="pickChoice(${idx})"><span class="choice-num">${idx + 1}</span><span>${escapeHtml(c)}</span></button>`).join("");
+  }
+
+  window.pickChoice = (idx) => {
+    if (answeredCurrent) return;
+    answeredCurrent = true;
+    const item = activeQueue[curPos], q = item.q;
+    $("choicesBox").querySelectorAll(".choice-btn").forEach((b, i) => {
+      if (i === q.answer) b.classList.add("correct");
+      else if (i === idx) b.classList.add("wrong");
+      b.disabled = true;
+    });
+    if (idx === q.answer) { score++; clearedOrigIndices.push(item.origIdx); } else { wrongOrigIndices.push(item.origIdx); }
+    $("explainBox").textContent = q.explanation || "";
+    $("explainBox").classList.remove("hidden"); $("nextBtn").classList.remove("hidden");
+  };
+
+  window.submitShort = () => {
+    if (answeredCurrent) return;
+    const input = $("shortInput"), userAns = (input ? input.value : "").trim();
+    if (!userAns) return;
+    if (input) input.disabled = true;
+    if ($("shortSubmitBtn")) $("shortSubmitBtn").classList.add("hidden");
+    const item = activeQueue[curPos], q = item.q;
+    const norm = (s) => s.toLowerCase().replace(/\s+/g, "");
+    const uNorm = norm(userAns), kws = (q.keywords || []).filter(Boolean);
+    const hits = kws.filter((k) => uNorm.includes(norm(k)));
+    const autoPass = (q.answer_text && uNorm === norm(q.answer_text)) || (kws.length > 0 && hits.length >= Math.max(1, Math.ceil(kws.length / 2)));
+    $("explainBox").innerHTML = `
+      <div style="font-weight:700;margin-bottom:4px;">모범 답안: ${escapeHtml(q.answer_text || "")}</div>
+      <div style="color:var(--muted);margin-bottom:10px;">${escapeHtml(q.explanation || "")}</div>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn btn-sm" style="flex:1;background:var(--ok-soft);color:var(--ok);" onclick="gradeShort(true)">${autoPass ? "✓ 맞았어요 (자동 추천)" : "✓ 맞았어요"}</button>
+        <button type="button" class="btn btn-sm" style="flex:1;background:var(--bad-soft);color:var(--bad);" onclick="gradeShort(false)">${!autoPass ? "✕ 틀렸어요 (오답노트)" : "✕ 틀렸어요"}</button>
+      </div>`;
+    $("explainBox").classList.remove("hidden");
+  };
+
+  window.gradeShort = (ok) => {
+    if (answeredCurrent) return;
+    answeredCurrent = true;
+    const item = activeQueue[curPos];
+    if (ok) { score++; clearedOrigIndices.push(item.origIdx); } else { wrongOrigIndices.push(item.origIdx); }
+    $("explainBox").innerHTML = `<div style="font-weight:700;color:${ok ? "var(--ok)" : "var(--bad)"};margin-bottom:4px;">${ok ? "정답 처리했어요!" : "오답 노트에 저장했어요."}</div><div>모범 답안: ${escapeHtml(item.q.answer_text || "")}</div><div style="color:var(--muted);margin-top:4px;">${escapeHtml(item.q.explanation || "")}</div>`;
+    $("nextBtn").classList.remove("hidden");
+  };
+
+  $("nextBtn").addEventListener("click", () => {
+    if (curPos + 1 < activeQueue.length) { curPos++; renderQuestion(); return; }
+    $("progressBar").style.width = "100%"; $("quizBody").classList.add("hidden"); $("resultBody").classList.remove("hidden");
+    const total = activeQueue.length, pct = Math.round((score / total) * 100);
+    $("resultScore").textContent = `${score} / ${total}`;
+    $("resultMsg").textContent = `정답률 ${pct}% · ${wrongOrigIndices.length ? `틀린 ${wrongOrigIndices.length}문제는 오답 노트에 저장했어요.` : "완벽해요!"}`;
+    $("retryWrongBtn").classList.toggle("hidden", wrongOrigIndices.length === 0);
+    activeDeck.last_score = score; activeDeck.last_total = total;
+    const ws = new Set(activeDeck.wrong_indices || []);
+    clearedOrigIndices.forEach((i) => ws.delete(i));
+    wrongOrigIndices.forEach((i) => ws.add(i));
+    activeDeck.wrong_indices = Array.from(ws);
+    saveDecks(decks);
+  });
+
+  $("retryWrongBtn").addEventListener("click", () => { if (activeDeck) startQuiz(activeDeck.id, true); });
+  function goHome() { $("quizView").classList.add("hidden"); $("homeView").classList.remove("hidden"); renderHome(); }
+  $("quitQuizBtn").addEventListener("click", goHome);
+  $("backHomeBtn").addEventListener("click", goHome);
+  renderHome();
+</script>
+</body>
+</html>
