@@ -164,7 +164,7 @@
           <label for="quizMode">문제 유형</label>
           <select id="quizMode">
             <option value="mix">혼합 (객관식·빈칸·서답·서술)</option>
-            <option value="mcq">4지선다 객관식</option>
+            <option value="mcq">5지선다 객관식</option>
             <option value="cloze">빈칸 채우기</option>
             <option value="short_answer">서답형 (단답 입력)</option>
             <option value="short">서술형 (개념 서술)</option>
@@ -520,9 +520,9 @@
 
   async function generateQuestionsWithAI(extracted, count, mode) {
     const modeDesc = {
-      mix: "4지선다 객관식(mcq), 빈칸 채우기(cloze), 서답형 단답(short_answer), 서술형(short)을 골고루 섞어서",
-      mcq: "모두 4지선다 객관식(mcq)으로",
-      cloze: "모두 4지선다 빈칸 채우기(cloze)로",
+      mix: "5지선다 객관식(mcq), 빈칸 채우기(cloze), 서답형 단답(short_answer), 서술형(short)을 골고루 섞어서",
+      mcq: "모두 5지선다 객관식(mcq)으로",
+      cloze: "모두 5지선다 빈칸 채우기(cloze)로",
       short_answer: "모두 단답을 직접 입력하는 서답형(short_answer)으로",
       short: "모두 핵심 이유나 개념을 직접 서술하는 서술형(short)으로"
     }[mode] || "다양한 유형으로";
@@ -548,7 +548,7 @@
    - "위 그림", "다음 자료", "(가), (나)", "ㄱ, ㄴ, ㄷ" 같은 말을 **실제 내용 설명 없이 절대 쓰지 마라.**
    - ㄱ·ㄴ·ㄷ이나 자료·지문이 필요하면 **그 실제 내용(예: "ㄱ. 미토콘드리아는 세포 호흡을 한다...")을 question 안에 전부 풀어서 적어라.**
    - 그림/그래프에 의존하는 문제는 그림 속 핵심 상황·수치·구조를 글로 명확히 설명하거나, 글만으로 풀 수 있는 개념·원리 문제로 출제하라.
-3. 객관식(mcq)과 빈칸(cloze)은 4개의 보기(choices)가 모두 그럴듯해야 하며 정답 인덱스(answer: 0~3)가 정확해야 한다.
+3. 객관식(mcq)과 빈칸(cloze)은 반드시 **5개의 보기(choices)**가 모두 그럴듯해야 하며 정답 인덱스(answer: 0~4)가 정확해야 한다.
 4. 서답형(short_answer)과 서술형(short)은 choices를 빈 배열([])로 두고 answer_text에 모범 답안을 명확히 적어라.
 5. 모든 문제에는 학생이 이해하기 쉬운 해설(explanation)을 넣어라.
 6. 반드시 아래 JSON 객체 형식으로만 응답하라(다른 설명 금지, 문자열 안 큰따옴표는 작은따옴표로 쓸 것).
@@ -557,7 +557,7 @@
     {
       "type": "mcq" | "cloze" | "short_answer" | "short",
       "question": "문제 본문",
-      "choices": ["보기1", "보기2", "보기3", "보기4"],
+      "choices": ["보기1", "보기2", "보기3", "보기4", "보기5"],
       "answer": 0,
       "answer_text": "서답/서술형 모범답안(객관식이면 빈 문자열)",
       "explanation": "해설"
