@@ -316,7 +316,11 @@
     const ext = (file.name.split(".").pop() || "").toLowerCase();
     const buf = await file.arrayBuffer();
     if (["txt", "md", "csv", "tsv", "log"].includes(ext)) {
-      return new TextDecoder("utf-8").decode(buf);
+      try {
+        return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+      } catch (_) {
+        return new TextDecoder("euc-kr").decode(buf);
+      }
     }
     if (ext === "pdf") {
       if (!window.pdfjsLib) throw new Error("PDF 리더 로딩 중이에요. 잠시 후 다시 눌러 주세요.");
@@ -325,16 +329,22 @@
       for (let p = 1; p <= pdf.numPages; p++) {
         const page = await pdf.getPage(p);
         const content = await page.getTextContent();
-        out.push(content.items.map((it) => it.str).join(" "));
+        const line = content.items.map((it) => it.str).join(" ").replace(/\s+/g, " ").trim();
+        if (line) out.push(line);
       }
       return out.join("\n");
     }
     if (ext === "docx") {
       const zip = await JSZip.loadAsync(buf);
-      const xml = await zip.file("word/document.xml").async("string");
+      const docFile = zip.file("word/document.xml");
+      if (!docFile) throw new Error("DOCX 본문을 찾지 못했어요.");
+      const xml = await docFile.async("string");
       const doc = new DOMParser().parseFromString(xml, "text/xml");
       const ps = Array.from(doc.getElementsByTagName("*")).filter((el) => el.localName === "p");
-      return ps.map((p) => p.textContent.trim()).filter(Boolean).join("\n");
+      return ps.map((p) => {
+        const ts = Array.from(p.getElementsByTagName("*")).filter((el) => el.localName === "t");
+        return ts.map((t) => t.textContent).join("").trim();
+      }).filter(Boolean).join("\n");
     }
     if (ext === "hwpx") {
       const zip = await JSZip.loadAsync(buf);
@@ -344,7 +354,11 @@
         const xml = await zip.file(name).async("string");
         const doc = new DOMParser().parseFromString(xml, "text/xml");
         const ps = Array.from(doc.getElementsByTagName("*")).filter((el) => el.localName === "p");
-        ps.forEach((p) => { const t = p.textContent.trim(); if (t) out.push(t); });
+        ps.forEach((p) => {
+          const ts = Array.from(p.getElementsByTagName("*")).filter((el) => el.localName === "t");
+          const t = ts.map((x) => x.textContent).join("").trim();
+          if (t) out.push(t);
+        });
       }
       return out.join("\n");
     }
@@ -360,7 +374,14 @@
   }
 
   function generateQuestions(text, maxCount, mode) {
-    const lines = text.split(/\r?\n/).map((l) => l.replace(/\s+/g, " ").replace(/^[-*•·\d]+[\.\)\]:\s]+/, "").trim()).filter((l) => l.length >= 8);
+    const isGarbage = (s) => {
+      if (!s || s.includes("\uFFFD")) return true;
+      const cleanChars = (s.match(/[가-힣A-Za-z0-9\s.,?!:;()\-]/g) || []).length;
+      if (cleanChars / s.length < 0.7) return true;
+      if (/(HYPERLINK|MERGEFORMAT|TOC \\o|PAGEREF|FORMTEXT)/i.test(s)) return true;
+      return false;
+    };
+    const lines = text.split(/\r?\n/).map((l) => l.replace(/\s+/g, " ").replace(/^[-*•·\d]+[\.\)\]:\s]+/, "").trim()).filter((l) => l.length >= 8 && !isGarbage(l));
     const pairs = [];
     const seenTerms = new Set();
     const re1 = /^(.{2,35}?)\s*[:：]\s*(.{4,160})$/;
