@@ -228,7 +228,22 @@
 
 <script>
   const PROXY_URL = "https://quiz-aiseu8830-3896s-projects.vercel.app/api/chat";
-  const DEFAULT_MODEL = "google/gemini-2.5-flash-lite";
+  // OpenRouter 계정은 무료(:free) 모델만 허용되도록 Guardrails로 제한되어 있음.
+  const MODEL_VISION = [
+    "google/gemma-4-31b-it:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "particle-ai/particle-1:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "openrouter/free",
+  ];
+  const MODEL_TEXT = [
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "particle-ai/particle-1:free",
+    "google/gemma-4-31b-it:free",
+    "openrouter/free",
+  ];
   const STORAGE_KEY = "study_quiz_decks_v2";
 
   if (window.pdfjsLib) {
@@ -363,12 +378,12 @@
     throw new Error("지원하지 않는 형식이에요. (HWPX, PDF, DOCX, TXT, MD, CSV 지원)");
   }
 
-  async function callOpenRouter(messages, maxTokens = 6000, jsonMode = true) {
+  async function callModel(model, messages, maxTokens, jsonMode) {
     const res = await fetch(PROXY_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: DEFAULT_MODEL,
+        model,
         messages,
         temperature: 0.3,
         max_tokens: maxTokens,
@@ -379,9 +394,33 @@
     let data = {};
     try { data = JSON.parse(raw); } catch (_) { throw new Error(`서버 응답 오류 (${res.status}): ${raw.slice(0, 120)}`); }
     if (!res.ok) {
-      throw new Error(data.error?.message || data.error || `AI 오류 (${res.status})`);
+      const err = new Error(data.error?.message || data.error || `AI 오류 (${res.status})`);
+      err.status = res.status;
+      throw err;
     }
     return data.choices?.[0]?.message?.content || "";
+  }
+
+  // 무료 모델은 upstream 혼잡으로 429가 잦아서, 실패하면 다음 무료 모델로 자동 전환한다.
+  async function callOpenRouter(messages, maxTokens = 6000, jsonMode = true) {
+    const hasImage = Array.isArray(messages) && messages.some(
+      (m) => Array.isArray(m.content) && m.content.some((p) => p && p.type === "image_url")
+    );
+    const chain = hasImage ? MODEL_VISION : MODEL_TEXT;
+    let lastErr = null;
+    for (const model of chain) {
+      try {
+        return await callModel(model, messages, maxTokens, jsonMode);
+      } catch (err) {
+        lastErr = err;
+        const msg = String(err?.message || err);
+        const retriable = [400, 402, 403, 404, 408, 429, 500, 502, 503, 504].includes(err?.status) ||
+          /rate.?limit|busy|overload|timed? ?out|provider returned error|no endpoints|guardrail|unavailable/i.test(msg);
+        if (!retriable) throw err;
+        await new Promise((r) => setTimeout(r, 800));
+      }
+    }
+    throw lastErr || new Error("AI 모델을 잠시 사용할 수 없어요. 조금 뒤에 다시 시도해 주세요.");
   }
 
   function parseJsonBlock(text) {
