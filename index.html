@@ -228,7 +228,8 @@
 
 <script>
   const PROXY_URL = "https://quiz-aiseu8830-3896s-projects.vercel.app/api/chat";
-  // OpenRouter 계정은 무료(:free) 모델만 허용되도록 Guardrails로 제한되어 있음.
+  // 텍스트는 Groq(무료, 빠름) 우선 -> 실패하면 OpenRouter 무료(:free) 모델로 폴백.
+  // 이미지(스캔 PDF)는 Groq에 비전 모델이 없어 OpenRouter 무료 비전 모델을 쓴다.
   const MODEL_VISION = [
     "google/gemma-4-31b-it:free",
     "particle-ai/particle-1:free",
@@ -238,11 +239,12 @@
     "openrouter/free",
   ];
   const MODEL_TEXT = [
+    "groq/openai/gpt-oss-120b",
+    "groq/qwen/qwen3.8-27b",
+    "groq/openai/gpt-oss-20b",
     "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     "particle-ai/particle-1:free",
-    "google/gemma-4-31b-it:free",
     "openrouter/free",
   ];
   const STORAGE_KEY = "study_quiz_decks_v2";
@@ -402,8 +404,8 @@
     return data.choices?.[0]?.message?.content || "";
   }
 
-  // 무료 모델은 upstream 혼잡으로 429가 잦아서, 실패하면 다음 무료 모델로 자동 전환한다.
-  async function callOpenRouter(messages, maxTokens = 6000, jsonMode = true, validate = null) {
+  // 무료 모델은 upstream 혼잡으로 429가 잦아서, 실패하면 다음 모델로 자동 전환한다.
+  async function callAI(messages, maxTokens = 6000, jsonMode = true, validate = null) {
     const hasImage = Array.isArray(messages) && messages.some(
       (m) => Array.isArray(m.content) && m.content.some((p) => p && p.type === "image_url")
     );
@@ -543,7 +545,7 @@
       userContent = `다음 자료에서 ${modeDesc} 총 ${count}문제를 출제해 줘.\n\n---\n${clipped}`;
     }
 
-    const reply = await callOpenRouter([
+    const reply = await callAI([
       { role: "system", content: systemPrompt },
       { role: "user", content: userContent }
     ], 6000, true, (text) => {
@@ -679,10 +681,10 @@
     let feedback = "";
 
     try {
-      const gradeReply = await callOpenRouter([
+      const gradeReply = await callAI([
         { role: "system", content: "너는 공정한 시험 채점자다. 학생의 답안이 모범 답안의 핵심 의미를 정확히 맞혔으면 correct: true, 핵심이 틀렸거나 빠졌으면 correct: false로 채점하고 1~2문장 피드백을 JSON으로만 답하라: {\"correct\": true/false, \"feedback\": \"...\"}" },
         { role: "user", content: `문제: ${q.question}\n모범 답안: ${q.answer_text}\n학생 답안: ${userAns}` }
-      ], 400);
+      ], 1000);
       const parsed = parseJsonBlock(gradeReply);
       isCorrect = Boolean(parsed.correct);
       feedback = parsed.feedback || "";
