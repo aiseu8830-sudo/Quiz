@@ -410,11 +410,9 @@
     const chain = hasImage ? MODEL_VISION : MODEL_TEXT;
     let lastErr = null;
     for (const model of chain) {
+      let content;
       try {
-        const content = await callModel(model, messages, maxTokens, jsonMode);
-        // 형식이 깨졌거나 빈 응답이면 다음 무료 모델로 넘어간다.
-        if (validate) validate(content);
-        return content;
+        content = await callModel(model, messages, maxTokens, jsonMode);
       } catch (err) {
         lastErr = err;
         const msg = String(err?.message || err);
@@ -422,6 +420,15 @@
           /rate.?limit|busy|overload|timed? ?out|provider returned error|no endpoints|guardrail|unavailable/i.test(msg);
         if (!retriable) throw err;
         await new Promise((r) => setTimeout(r, 800));
+        continue;
+      }
+      try {
+        // 빈 응답이나 형식이 깨진 응답이면 다음 무료 모델로 넘어간다.
+        if (validate) validate(content);
+        return content;
+      } catch (vErr) {
+        lastErr = vErr;
+        await new Promise((r) => setTimeout(r, 400));
       }
     }
     throw lastErr || new Error("AI 모델을 잠시 사용할 수 없어요. 조금 뒤에 다시 시도해 주세요.");
