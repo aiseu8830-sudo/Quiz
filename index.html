@@ -149,24 +149,24 @@
   <!-- OpenRouter AI Settings -->
   <div class="ai-bar">
     <div>
-      <div class="ai-status" id="aiStatusText">🤖 OpenRouter AI 연결 필요</div>
-      <div class="ai-sub" id="aiSubText">API 키는 내 브라우저에만 저장돼요 (외부 노출 안 됨)</div>
+      <div class="ai-status" id="aiStatusText">🤖 AI 연결됨 (공용 프록시)</div>
+      <div class="ai-sub" id="aiSubText">모델: google/gemini-2.5-flash-lite · 키 입력 없이 바로 사용 가능</div>
     </div>
     <button type="button" class="btn btn-soft btn-sm" id="toggleAiBtn">설정</button>
   </div>
 
   <div class="card hidden" id="aiSettingsCard">
-    <h2 class="section-title">🤖 OpenRouter AI 설정</h2>
+    <h2 class="section-title">🤖 AI 모델 · 키 설정</h2>
     <div class="field">
-      <label for="orApiKey">OpenRouter API Key (sk-or-v1-...)</label>
-      <input type="password" id="orApiKey" placeholder="sk-or-v1-...">
+      <label for="orApiKey">개인 OpenRouter API Key (비워 두면 기본 공용 서버 사용)</label>
+      <input type="password" id="orApiKey" placeholder="비워 두면 키 없이 자동 연결됨">
     </div>
     <div class="row">
       <div class="field">
         <label for="orModel">사용할 모델</label>
         <select id="orModel">
-          <option value="google/gemini-2.5-flash">Google Gemini 2.5 Flash (추천)</option>
-          <option value="google/gemini-2.0-flash-001">Google Gemini 2.0 Flash</option>
+          <option value="google/gemini-2.5-flash-lite">Google Gemini 2.5 Flash Lite (추천)</option>
+          <option value="google/gemini-3.5-flash">Google Gemini 3.5 Flash</option>
           <option value="openai/gpt-4o-mini">OpenAI GPT-4o mini</option>
           <option value="anthropic/claude-3.5-haiku">Claude 3.5 Haiku</option>
           <option value="custom">직접 입력...</option>
@@ -261,6 +261,7 @@
 </div>
 
 <script>
+  const PROXY_URL = "https://quiz-aiseu8830-3896s-projects.vercel.app/api/chat";
   const STORAGE_KEY = "study_quiz_decks_v2";
   const AI_KEY_STORAGE = "study_quiz_openrouter_key";
   const AI_MODEL_STORAGE = "study_quiz_openrouter_model";
@@ -293,23 +294,26 @@
   const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
 
   function getAiConfig() {
+    let model = (localStorage.getItem(AI_MODEL_STORAGE) || "google/gemini-2.5-flash-lite").trim();
+    if (model === "google/gemini-2.5-flash") model = "google/gemini-2.5-flash-lite";
     return {
       key: (localStorage.getItem(AI_KEY_STORAGE) || "").trim(),
-      model: (localStorage.getItem(AI_MODEL_STORAGE) || "google/gemini-2.5-flash").trim(),
+      model,
     };
   }
 
   function refreshAiBar() {
     const cfg = getAiConfig();
     if (cfg.key) {
-      $("aiStatusText").textContent = `🤖 OpenRouter 연결됨`;
+      $("aiStatusText").textContent = `🤖 내 OpenRouter 키 연결됨`;
       $("aiSubText").textContent = `모델: ${cfg.model}`;
       $("orApiKey").value = cfg.key;
     } else {
-      $("aiStatusText").textContent = `🤖 OpenRouter AI 연결 필요`;
-      $("aiSubText").textContent = `위 '설정'을 눌러 API 키를 입력해 주세요 (브라우저에만 저장)`;
-      $("aiSettingsCard").classList.remove("hidden");
+      $("aiStatusText").textContent = `🤖 AI 연결됨 (공용 프록시)`;
+      $("aiSubText").textContent = `모델: ${cfg.model} · 누구나 키 없이 바로 사용 가능`;
+      $("orApiKey").value = "";
     }
+    $("aiSettingsCard").classList.add("hidden");
     const presetOpts = Array.from($("orModel").options).map((o) => o.value);
     if (presetOpts.includes(cfg.model)) {
       $("orModel").value = cfg.model;
@@ -419,15 +423,16 @@
 
   async function callOpenRouter(messages, maxTokens = 4000) {
     const cfg = getAiConfig();
-    if (!cfg.key) throw new Error("먼저 위 '설정'에서 OpenRouter API 키를 입력해 주세요!");
-    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    const endpoint = cfg.key ? "https://openrouter.ai/api/v1/chat/completions" : PROXY_URL;
+    const headers = { "Content-Type": "application/json" };
+    if (cfg.key) {
+      headers["Authorization"] = `Bearer ${cfg.key}`;
+      headers["HTTP-Referer"] = location.href;
+      headers["X-Title"] = "Study Quiz App";
+    }
+    const res = await fetch(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${cfg.key}`,
-        "HTTP-Referer": location.href,
-        "X-Title": "Study Quiz App"
-      },
+      headers,
       body: JSON.stringify({
         model: cfg.model,
         messages,
@@ -437,7 +442,7 @@
     });
     const data = await res.json();
     if (!res.ok) {
-      throw new Error(data.error?.message || `OpenRouter 오류 (${res.status})`);
+      throw new Error(data.error?.message || data.error || `AI 오류 (${res.status})`);
     }
     return data.choices?.[0]?.message?.content || "";
   }

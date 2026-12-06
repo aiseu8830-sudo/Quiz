@@ -1,8 +1,12 @@
-const ALLOWED_ORIGIN = "https://aiseu8830-sudo.github.io";
+const ALLOWED_ORIGINS = new Set([
+  "https://aiseu8830-sudo.github.io",
+  "https://quiz-aiseu8830-3896s-projects.vercel.app",
+]);
 
 export default async function handler(req, res) {
   const origin = req.headers.origin || "";
-  res.setHeader("Access-Control-Allow-Origin", ALLOWED_ORIGIN);
+  const allowOrigin = ALLOWED_ORIGINS.has(origin) ? origin : "https://aiseu8830-sudo.github.io";
+  res.setHeader("Access-Control-Allow-Origin", allowOrigin);
   res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
 
@@ -14,7 +18,7 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
-  if (origin && origin !== ALLOWED_ORIGIN) {
+  if (origin && !ALLOWED_ORIGINS.has(origin)) {
     return res.status(403).json({ error: "Origin not allowed" });
   }
 
@@ -26,7 +30,7 @@ export default async function handler(req, res) {
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
     const payload = {
-      model: body.model || "google/gemini-2.5-flash",
+      model: body.model || "google/gemini-2.5-flash-lite",
       messages: Array.isArray(body.messages) ? body.messages.slice(0, 6) : [],
       temperature: 0.3,
       max_tokens: Math.min(Number(body.max_tokens) || 4000, 4000),
@@ -37,7 +41,7 @@ export default async function handler(req, res) {
       headers: {
         "Content-Type": "application/json",
         "Authorization": `Bearer ${apiKey}`,
-        "HTTP-Referer": ALLOWED_ORIGIN,
+        "HTTP-Referer": allowOrigin,
         "X-Title": "Study Quiz App",
       },
       body: JSON.stringify(payload),
