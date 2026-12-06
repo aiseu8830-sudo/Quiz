@@ -585,29 +585,30 @@
     if (answeredCurrent) return;
     const input = $("shortInput"), userAns = (input ? input.value : "").trim();
     if (!userAns) return;
+    answeredCurrent = true;
     if (input) input.disabled = true;
     if ($("shortSubmitBtn")) $("shortSubmitBtn").classList.add("hidden");
     const item = activeQueue[curPos], q = item.q;
-    const norm = (s) => s.toLowerCase().replace(/\s+/g, "");
-    const uNorm = norm(userAns), kws = (q.keywords || []).filter(Boolean);
+    const norm = (s) => s.toLowerCase().replace(/[\s.,?!()\[\]'"`~·\-]/g, "");
+    const uNorm = norm(userAns), aNorm = norm(q.answer_text || "");
+    const kws = (q.keywords || []).filter(Boolean);
     const hits = kws.filter((k) => uNorm.includes(norm(k)));
-    const autoPass = (q.answer_text && uNorm === norm(q.answer_text)) || (kws.length > 0 && hits.length >= Math.max(1, Math.ceil(kws.length / 2)));
-    $("explainBox").innerHTML = `
-      <div style="font-weight:700;margin-bottom:4px;">모범 답안: ${escapeHtml(q.answer_text || "")}</div>
-      <div style="color:var(--muted);margin-bottom:10px;">${escapeHtml(q.explanation || "")}</div>
-      <div style="display:flex;gap:8px;">
-        <button type="button" class="btn btn-sm" style="flex:1;background:var(--ok-soft);color:var(--ok);" onclick="gradeShort(true)">${autoPass ? "✓ 맞았어요 (자동 추천)" : "✓ 맞았어요"}</button>
-        <button type="button" class="btn btn-sm" style="flex:1;background:var(--bad-soft);color:var(--bad);" onclick="gradeShort(false)">${!autoPass ? "✕ 틀렸어요 (오답노트)" : "✕ 틀렸어요"}</button>
-      </div>`;
-    $("explainBox").classList.remove("hidden");
-  };
+    const isCorrect = (aNorm && (uNorm === aNorm || (q.type === "short_answer" && uNorm.includes(aNorm)))) || (kws.length > 0 && hits.length >= Math.max(1, Math.ceil(kws.length / 2)));
 
-  window.gradeShort = (ok) => {
-    if (answeredCurrent) return;
-    answeredCurrent = true;
-    const item = activeQueue[curPos];
-    if (ok) { score++; clearedOrigIndices.push(item.origIdx); } else { wrongOrigIndices.push(item.origIdx); }
-    $("explainBox").innerHTML = `<div style="font-weight:700;color:${ok ? "var(--ok)" : "var(--bad)"};margin-bottom:4px;">${ok ? "정답 처리했어요!" : "오답 노트에 저장했어요."}</div><div>모범 답안: ${escapeHtml(item.q.answer_text || "")}</div><div style="color:var(--muted);margin-top:4px;">${escapeHtml(item.q.explanation || "")}</div>`;
+    if (isCorrect) {
+      score++;
+      clearedOrigIndices.push(item.origIdx);
+    } else {
+      wrongOrigIndices.push(item.origIdx);
+    }
+
+    $("explainBox").innerHTML = `
+      <div style="font-weight:800;font-size:15px;color:${isCorrect ? "var(--ok)" : "var(--bad)"};margin-bottom:6px;">
+        ${isCorrect ? "✓ 정답이에요!" : "✕ 오답이에요 (오답 노트에 자동 저장됨)"}
+      </div>
+      <div style="font-weight:700;margin-bottom:4px;">모범 답안: ${escapeHtml(q.answer_text || "")}</div>
+      <div style="color:var(--muted);">${escapeHtml(q.explanation || "")}</div>`;
+    $("explainBox").classList.remove("hidden");
     $("nextBtn").classList.remove("hidden");
   };
 
