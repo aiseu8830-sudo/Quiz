@@ -33,8 +33,11 @@ export default async function handler(req, res) {
       model: body.model || "google/gemini-2.5-flash-lite",
       messages: Array.isArray(body.messages) ? body.messages.slice(0, 6) : [],
       temperature: 0.3,
-      max_tokens: Math.min(Number(body.max_tokens) || 4000, 4000),
+      max_tokens: Math.min(Number(body.max_tokens) || 6000, 8192),
     };
+    if (body.json_mode) {
+      payload.response_format = { type: "json_object" };
+    }
 
     const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",

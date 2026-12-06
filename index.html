@@ -263,7 +263,7 @@
     $("headerStats").textContent = `${decks.length}세트 · 오답 ${totalWrong}`;
     const list = $("deckList");
     if (!decks.length) {
-      list.innerHTML = `<div style="color:var(--muted);font-size:14px;text-align:center;padding:18px 0;">아직 만든 문제집이 없어요. OpenRouter 키를 넣고 파일을 올려 보세요!</div>`;
+      list.innerHTML = `<div style="color:var(--muted);font-size:14px;text-align:center;padding:18px 0;">아직 만든 문제집이 없어요. 위에서 공부할 파일을 올려 보세요!</div>`;
       return;
     }
     list.innerHTML = decks.map((d) => {
@@ -363,7 +363,7 @@
     throw new Error("지원하지 않는 형식이에요. (HWPX, PDF, DOCX, TXT, MD, CSV 지원)");
   }
 
-  async function callOpenRouter(messages, maxTokens = 4000) {
+  async function callOpenRouter(messages, maxTokens = 6000, jsonMode = true) {
     const res = await fetch(PROXY_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -371,7 +371,8 @@
         model: DEFAULT_MODEL,
         messages,
         temperature: 0.3,
-        max_tokens: maxTokens
+        max_tokens: maxTokens,
+        json_mode: jsonMode
       })
     });
     const raw = await res.text();
@@ -385,11 +386,25 @@
 
   function parseJsonBlock(text) {
     const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    const raw = (fenced ? fenced[1] : text).trim();
+    let raw = (fenced ? fenced[1] : text).trim();
     const start = raw.search(/[\[{]/);
     const end = Math.max(raw.lastIndexOf("]"), raw.lastIndexOf("}"));
     if (start < 0 || end < 0) throw new Error("AI 응답 형식을 해석하지 못했어요. 다시 시도해 주세요.");
-    return JSON.parse(raw.slice(start, end + 1));
+    raw = raw.slice(start, end + 1).replace(/,\s*([\]}])/g, "$1");
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : (parsed.questions || parsed);
+    } catch (_) {
+      // Recover complete question objects if output was slightly malformed or truncated
+      const objs = [];
+      const re = /\{[^{}]*"question"\s*:\s*"[\s\S]*?"explanation"\s*:\s*"[\s\S]*?"\s*\}/g;
+      let m;
+      while ((m = re.exec(raw)) !== null) {
+        try { objs.push(JSON.parse(m[0])); } catch (__) {}
+      }
+      if (objs.length > 0) return objs;
+      throw new Error("AI가 만든 문제 형식이 깨졌어요. 문제 수를 조금 줄이거나 다시 눌러 주세요!");
+    }
   }
 
   async function generateQuestionsWithAI(extracted, count, mode) {
@@ -411,17 +426,19 @@
 2. 객관식(mcq)과 빈칸(cloze)은 4개의 보기(choices)가 모두 그럴듯해야 하며 정답 인덱스(answer: 0~3)가 정확해야 한다.
 3. 서답형(short_answer)과 서술형(short)은 choices를 빈 배열([])로 두고 answer_text에 모범 답안을 명확히 적어라.
 4. 모든 문제에는 학생이 이해하기 쉬운 해설(explanation)을 넣어라.
-5. 반드시 아래 JSON 배열 형식으로만 응답하라(다른 설명 금지).
-[
-  {
-    "type": "mcq" | "cloze" | "short_answer" | "short",
-    "question": "문제 본문",
-    "choices": ["보기1", "보기2", "보기3", "보기4"],
-    "answer": 0,
-    "answer_text": "서답/서술형 모범답안(객관식이면 빈 문자열)",
-    "explanation": "해설"
-  }
-]`;
+5. 반드시 아래 JSON 객체 형식으로만 응답하라(다른 설명 금지, 문자열 안 큰따옴표는 작은따옴표로 쓸 것).
+{
+  "questions": [
+    {
+      "type": "mcq" | "cloze" | "short_answer" | "short",
+      "question": "문제 본문",
+      "choices": ["보기1", "보기2", "보기3", "보기4"],
+      "answer": 0,
+      "answer_text": "서답/서술형 모범답안(객관식이면 빈 문자열)",
+      "explanation": "해설"
+    }
+  ]
+}`;
 
     let userContent;
     if (images.length > 0) {
