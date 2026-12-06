@@ -488,6 +488,10 @@
         type = choices.length >= 2 ? "mcq" : "short_answer";
       }
       if ((type === "short" || type === "short_answer") && choices.length >= 2 && !raw.answer_text) type = "mcq";
+      if ((type === "mcq" || type === "cloze") && choices.length < 2) {
+        if (raw.answer_text || raw.answerText) type = "short_answer";
+        else continue;
+      }
       out.push({
         type,
         question,
