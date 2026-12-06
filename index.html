@@ -231,9 +231,10 @@
   // OpenRouter 계정은 무료(:free) 모델만 허용되도록 Guardrails로 제한되어 있음.
   const MODEL_VISION = [
     "google/gemma-4-31b-it:free",
-    "nvidia/nemotron-3.5-super-vl:free",
     "particle-ai/particle-1:free",
+    "nvidia/nemotron-3.5-super-vl:free",
     "google/gemma-4-26b-a4b-it:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     "openrouter/free",
   ];
   const MODEL_TEXT = [
@@ -402,7 +403,7 @@
   }
 
   // 무료 모델은 upstream 혼잡으로 429가 잦아서, 실패하면 다음 무료 모델로 자동 전환한다.
-  async function callOpenRouter(messages, maxTokens = 6000, jsonMode = true) {
+  async function callOpenRouter(messages, maxTokens = 6000, jsonMode = true, validate = null) {
     const hasImage = Array.isArray(messages) && messages.some(
       (m) => Array.isArray(m.content) && m.content.some((p) => p && p.type === "image_url")
     );
@@ -410,7 +411,10 @@
     let lastErr = null;
     for (const model of chain) {
       try {
-        return await callModel(model, messages, maxTokens, jsonMode);
+        const content = await callModel(model, messages, maxTokens, jsonMode);
+        // 형식이 깨졌거나 빈 응답이면 다음 무료 모델로 넘어간다.
+        if (validate) validate(content);
+        return content;
       } catch (err) {
         lastErr = err;
         const msg = String(err?.message || err);
@@ -444,6 +448,49 @@
       if (objs.length > 0) return objs;
       throw new Error("AI가 만든 문제 형식이 깨졌어요. 문제 수를 조금 줄이거나 다시 눌러 주세요!");
     }
+  }
+
+  // 무료 모델이 스키마를 조금 다르게 내놓아도(choices 대신 options, answer가 "2" 같은 문자열 등) 풀 수 있게 보정한다.
+  function normalizeQuestions(list) {
+    const src = Array.isArray(list) ? list : (list && Array.isArray(list.questions) ? list.questions : []);
+    const out = [];
+    for (const raw of src) {
+      if (!raw || typeof raw !== "object") continue;
+      const question = String(raw.question || raw.q || raw.text || "").trim();
+      if (!question) continue;
+      const choicesRaw = raw.choices || raw.options || raw.answers || [];
+      const choices = (Array.isArray(choicesRaw) ? choicesRaw : [])
+        .map((c) => String(c == null ? "" : c))
+        .filter((c) => c.trim().length > 0);
+      let type = raw.type;
+      if (!["mcq", "cloze", "short_answer", "short"].includes(type)) {
+        type = choices.length >= 2 ? "mcq" : "short_answer";
+      }
+      if ((type === "short" || type === "short_answer") && choices.length >= 2 && !raw.answer_text) type = "mcq";
+      out.push({
+        type,
+        question,
+        choices: type === "short" || type === "short_answer" ? [] : choices,
+        answer: resolveAnswerIndex(raw.answer, choices),
+        answer_text: String(raw.answer_text || raw.answerText || (type === "short" || type === "short_answer" ? (raw.answer ?? "") : "") || ""),
+        explanation: String(raw.explanation || raw.explain || "")
+      });
+    }
+    return out;
+  }
+
+  function resolveAnswerIndex(answer, choices) {
+    if (!choices.length) return 0;
+    const numeric = typeof answer === "number" ? answer : parseInt(String(answer == null ? "" : answer).replace(/[^0-9-]/g, ""), 10);
+    if (!Number.isFinite(numeric)) return 0;
+    const labeled = choices.every((c) => /^\s*\d+\s*[.)]/.test(c));
+    if (labeled) {
+      const i = choices.findIndex((c) => Number(String(c).match(/^\s*(\d+)/)[1]) === numeric);
+      if (i >= 0) return i;
+    }
+    if (numeric >= 0 && numeric < choices.length) return numeric;
+    if (numeric >= 1 && numeric <= choices.length) return numeric - 1;
+    return 0;
   }
 
   async function generateQuestionsWithAI(extracted, count, mode) {
@@ -492,8 +539,11 @@
     const reply = await callOpenRouter([
       { role: "system", content: systemPrompt },
       { role: "user", content: userContent }
-    ]);
-    const parsed = parseJsonBlock(reply);
+    ], 6000, true, (text) => {
+      const qs = parseJsonBlock(text);
+      if (!Array.isArray(qs) || !qs.length) throw new Error("생성된 문제가 없어요.");
+    });
+    const parsed = normalizeQuestions(parseJsonBlock(reply));
     if (!Array.isArray(parsed) || !parsed.length) throw new Error("생성된 문제가 없어요.");
     return parsed;
   }
