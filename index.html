@@ -182,9 +182,14 @@
             <option value="20">20문제</option>
           </select>
         </div>
-        <div class="field" style="justify-content: flex-end;">
-          <button type="button" class="toggle-link" id="togglePasteBtn">+ 글 직접 붙여넣기</button>
+        <div class="field">
+          <label for="pageRange">PDF 쪽수 (선택)</label>
+          <input type="text" id="pageRange" placeholder="예: 1-15 (비우면 자동)">
         </div>
+      </div>
+
+      <div style="margin-top: 6px;">
+        <button type="button" class="toggle-link" id="togglePasteBtn">+ 글 직접 붙여넣기</button>
       </div>
 
       <div id="pasteWrap" class="hidden" style="margin-top: 10px;">
@@ -308,8 +313,26 @@
     }).join("");
   }
 
-  async function extractText(file) {
+  function parsePageRange(raw, total) {
+    const s = (raw || "").trim();
+    if (!s) return [1, Math.min(total, 25)];
+    const m = s.match(/^(\d+)\s*[-~]\s*(\d+)$/);
+    if (m) {
+      const a = Math.max(1, Math.min(Number(m[1]), total));
+      const b = Math.max(a, Math.min(Number(m[2]), total));
+      return [a, Math.min(b, a + 29)];
+    }
+    const single = Number(s);
+    if (single >= 1) {
+      const a = Math.min(single, total);
+      return [a, Math.min(a + 14, total)];
+    }
+    return [1, Math.min(total, 25)];
+  }
+
+  async function extractText(file, onProgress) {
     const ext = (file.name.split(".").pop() || "").toLowerCase();
+    if (onProgress) onProgress("📂 파일 불러오는 중...");
     const buf = await file.arrayBuffer();
     if (["txt", "md", "csv", "tsv", "log"].includes(ext)) {
       try { return { text: new TextDecoder("utf-8", { fatal: true }).decode(buf), images: [] }; }
@@ -317,33 +340,42 @@
     }
     if (ext === "pdf") {
       if (!window.pdfjsLib) throw new Error("PDF 리더 로딩 중이에요. 잠시 후 다시 눌러 주세요.");
+      if (onProgress) onProgress("📄 PDF 여는 중...");
       const pdf = await pdfjsLib.getDocument({
         data: buf,
         cMapUrl: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/",
         cMapPacked: true,
         standardFontDataUrl: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/",
       }).promise;
+      const [startPage, endPage] = parsePageRange($("pageRange")?.value, pdf.numPages);
       let out = [];
-      for (let p = 1; p <= pdf.numPages; p++) {
+      let totalChars = 0;
+      for (let p = startPage; p <= endPage; p++) {
+        if (onProgress) onProgress(`📄 PDF 읽는 중... (${p}/${endPage}쪽)`);
         const page = await pdf.getPage(p);
         const content = await page.getTextContent();
         const line = content.items.map((it) => it.str).join(" ").replace(/\s+/g, " ").trim();
-        if (line) out.push(line);
+        if (line) {
+          out.push(line);
+          totalChars += line.length;
+        }
+        if (totalChars >= 15000) break;
       }
       const joined = out.join("\n").trim();
       if (joined.length >= 40) return { text: joined, images: [] };
 
-      // Scanned / image-only PDF fallback: render up to 5 pages as JPEG for multimodal AI
+      // Scanned / image-only PDF fallback: render up to 3 pages as compressed JPEG
       const imgs = [];
-      const maxPages = Math.min(pdf.numPages, 5);
-      for (let p = 1; p <= maxPages; p++) {
+      const scanEnd = Math.min(endPage, startPage + 2);
+      for (let p = startPage; p <= scanEnd; p++) {
+        if (onProgress) onProgress(`🖼️ 스캔 페이지 변환 중... (${p - startPage + 1}/${scanEnd - startPage + 1})`);
         const page = await pdf.getPage(p);
-        const vp = page.getViewport({ scale: 1.5 });
+        const vp = page.getViewport({ scale: 1.1 });
         const canvas = document.createElement("canvas");
         canvas.width = vp.width;
         canvas.height = vp.height;
         await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
-        imgs.push(canvas.toDataURL("image/jpeg", 0.8));
+        imgs.push(canvas.toDataURL("image/jpeg", 0.65));
       }
       return { text: joined, images: imgs };
     }
@@ -513,7 +545,7 @@
 
     const text = extracted.text || "";
     const images = extracted.images || [];
-    const clipped = text.slice(0, 28000);
+    const clipped = text.slice(0, 14000);
     const systemPrompt = `너는 한국 고등학교·대학교 시험 출제 전문 교사다.
 사용자가 올린 학습 자료를 읽고, **실제 시험에 출제될 만한 핵심 개념·원리·원인/결과·비교·응용 문제**만 정확히 ${count}문제 출제하라.
 절대 지켜야 할 규칙:
@@ -581,12 +613,13 @@
       return;
     }
     const btn = $("generateBtn");
-    btn.disabled = true; btn.textContent = "🤖 AI가 시험문제 출제하는 중...";
+    btn.disabled = true; btn.textContent = "🤖 준비 중...";
     try {
-      const extracted = selectedFile ? await extractText(selectedFile) : { text: paste, images: [] };
+      const extracted = selectedFile ? await extractText(selectedFile, (msg) => { btn.textContent = msg; }) : { text: paste, images: [] };
       if ((extracted.text || "").trim().length < 20 && !(extracted.images || []).length) {
         throw new Error("내용이 너무 짧아요. 최소 몇 문장 이상 올려 주세요!");
       }
+      btn.textContent = (extracted.images || []).length ? "🖼️ AI가 스캔 이미지 읽고 출제 중..." : "⚡ AI가 시험문제 출제 중...";
       const questions = await generateQuestionsWithAI(extracted, Number($("quizCount").value), $("quizMode").value);
       const title = $("deckTitle").value.trim() || (selectedFile ? selectedFile.name.replace(/\.[^.]+$/, "") : extracted.text.trim().split(/\r?\n/)[0].slice(0, 24));
       const newDeck = {
