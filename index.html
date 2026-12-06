@@ -294,12 +294,17 @@
     const ext = (file.name.split(".").pop() || "").toLowerCase();
     const buf = await file.arrayBuffer();
     if (["txt", "md", "csv", "tsv", "log"].includes(ext)) {
-      try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); }
-      catch (_) { return new TextDecoder("euc-kr").decode(buf); }
+      try { return { text: new TextDecoder("utf-8", { fatal: true }).decode(buf), images: [] }; }
+      catch (_) { return { text: new TextDecoder("euc-kr").decode(buf), images: [] }; }
     }
     if (ext === "pdf") {
       if (!window.pdfjsLib) throw new Error("PDF 리더 로딩 중이에요. 잠시 후 다시 눌러 주세요.");
-      const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+      const pdf = await pdfjsLib.getDocument({
+        data: buf,
+        cMapUrl: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/",
+        cMapPacked: true,
+        standardFontDataUrl: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/",
+      }).promise;
       let out = [];
       for (let p = 1; p <= pdf.numPages; p++) {
         const page = await pdf.getPage(p);
@@ -307,7 +312,22 @@
         const line = content.items.map((it) => it.str).join(" ").replace(/\s+/g, " ").trim();
         if (line) out.push(line);
       }
-      return out.join("\n");
+      const joined = out.join("\n").trim();
+      if (joined.length >= 40) return { text: joined, images: [] };
+
+      // Scanned / image-only PDF fallback: render up to 5 pages as JPEG for multimodal AI
+      const imgs = [];
+      const maxPages = Math.min(pdf.numPages, 5);
+      for (let p = 1; p <= maxPages; p++) {
+        const page = await pdf.getPage(p);
+        const vp = page.getViewport({ scale: 1.5 });
+        const canvas = document.createElement("canvas");
+        canvas.width = vp.width;
+        canvas.height = vp.height;
+        await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+        imgs.push(canvas.toDataURL("image/jpeg", 0.8));
+      }
+      return { text: joined, images: imgs };
     }
     if (ext === "docx") {
       const zip = await JSZip.loadAsync(buf);
@@ -316,10 +336,13 @@
       const xml = await docFile.async("string");
       const doc = new DOMParser().parseFromString(xml, "text/xml");
       const ps = Array.from(doc.getElementsByTagName("*")).filter((el) => el.localName === "p");
-      return ps.map((p) => {
-        const ts = Array.from(p.getElementsByTagName("*")).filter((el) => el.localName === "t");
-        return ts.map((t) => t.textContent).join("").trim();
-      }).filter(Boolean).join("\n");
+      return {
+        text: ps.map((p) => {
+          const ts = Array.from(p.getElementsByTagName("*")).filter((el) => el.localName === "t");
+          return ts.map((t) => t.textContent).join("").trim();
+        }).filter(Boolean).join("\n"),
+        images: []
+      };
     }
     if (ext === "hwpx") {
       const zip = await JSZip.loadAsync(buf);
@@ -335,7 +358,7 @@
           if (t) out.push(t);
         });
       }
-      return out.join("\n");
+      return { text: out.join("\n"), images: [] };
     }
     throw new Error("지원하지 않는 형식이에요. (HWPX, PDF, DOCX, TXT, MD, CSV 지원)");
   }
@@ -351,7 +374,9 @@
         max_tokens: maxTokens
       })
     });
-    const data = await res.json();
+    const raw = await res.text();
+    let data = {};
+    try { data = JSON.parse(raw); } catch (_) { throw new Error(`서버 응답 오류 (${res.status}): ${raw.slice(0, 120)}`); }
     if (!res.ok) {
       throw new Error(data.error?.message || data.error || `AI 오류 (${res.status})`);
     }
@@ -367,7 +392,7 @@
     return JSON.parse(raw.slice(start, end + 1));
   }
 
-  async function generateQuestionsWithAI(text, count, mode) {
+  async function generateQuestionsWithAI(extracted, count, mode) {
     const modeDesc = {
       mix: "4지선다 객관식(mcq), 빈칸 채우기(cloze), 서답형 단답(short_answer), 서술형(short)을 골고루 섞어서",
       mcq: "모두 4지선다 객관식(mcq)으로",
@@ -376,6 +401,8 @@
       short: "모두 핵심 이유나 개념을 직접 서술하는 서술형(short)으로"
     }[mode] || "다양한 유형으로";
 
+    const text = extracted.text || "";
+    const images = extracted.images || [];
     const clipped = text.slice(0, 28000);
     const systemPrompt = `너는 한국 고등학교·대학교 시험 출제 전문 교사다.
 사용자가 올린 학습 자료를 읽고, **실제 시험에 출제될 만한 핵심 개념·원리·원인/결과·비교·응용 문제**만 정확히 ${count}문제 출제하라.
@@ -396,10 +423,19 @@
   }
 ]`;
 
-    const userPrompt = `다음 자료에서 ${modeDesc} 총 ${count}문제를 출제해 줘.\n\n---\n${clipped}`;
+    let userContent;
+    if (images.length > 0) {
+      userContent = [
+        { type: "text", text: `다음 스캔된 PDF 학습 자료 이미지를 읽고 ${modeDesc} 총 ${count}문제를 출제해 줘.\n${clipped}` },
+        ...images.map((url) => ({ type: "image_url", image_url: { url } }))
+      ];
+    } else {
+      userContent = `다음 자료에서 ${modeDesc} 총 ${count}문제를 출제해 줘.\n\n---\n${clipped}`;
+    }
+
     const reply = await callOpenRouter([
       { role: "system", content: systemPrompt },
-      { role: "user", content: userPrompt }
+      { role: "user", content: userContent }
     ]);
     const parsed = parseJsonBlock(reply);
     if (!Array.isArray(parsed) || !parsed.length) throw new Error("생성된 문제가 없어요.");
@@ -432,10 +468,12 @@
     const btn = $("generateBtn");
     btn.disabled = true; btn.textContent = "🤖 AI가 시험문제 출제하는 중...";
     try {
-      const rawText = selectedFile ? await extractText(selectedFile) : paste;
-      if (rawText.trim().length < 20) throw new Error("내용이 너무 짧아요. 최소 몇 문장 이상 올려 주세요!");
-      const questions = await generateQuestionsWithAI(rawText, Number($("quizCount").value), $("quizMode").value);
-      const title = $("deckTitle").value.trim() || (selectedFile ? selectedFile.name.replace(/\.[^.]+$/, "") : rawText.trim().split(/\r?\n/)[0].slice(0, 24));
+      const extracted = selectedFile ? await extractText(selectedFile) : { text: paste, images: [] };
+      if ((extracted.text || "").trim().length < 20 && !(extracted.images || []).length) {
+        throw new Error("내용이 너무 짧아요. 최소 몇 문장 이상 올려 주세요!");
+      }
+      const questions = await generateQuestionsWithAI(extracted, Number($("quizCount").value), $("quizMode").value);
+      const title = $("deckTitle").value.trim() || (selectedFile ? selectedFile.name.replace(/\.[^.]+$/, "") : extracted.text.trim().split(/\r?\n/)[0].slice(0, 24));
       const newDeck = {
         id: Date.now(),
         title,
