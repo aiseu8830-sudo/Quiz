@@ -511,6 +511,8 @@
         type = choices.length >= 2 ? "mcq" : "short_answer";
       }
       if ((type === "short" || type === "short_answer") && choices.length >= 2 && !raw.answer_text) type = "mcq";
+      // “설명하시오”·긴 모범답안이면 한 줄 단답이 아니라 서술형으로 낸다.
+      if (type === "short_answer" && (String(raw.answer_text || raw.answerText || "").length > 40 || /(?:서술|설명)하(?:시오|세요|라)/.test(question))) type = "short";
       if ((type === "mcq" || type === "cloze") && choices.length < 2) {
         if (raw.answer_text || raw.answerText) type = "short_answer";
         else continue;
@@ -882,6 +884,8 @@
     if ((q.type === "mcq" || q.type === "cloze") && (!q.choices || q.choices.length < 4)) return true;
     if ((q.type === "mcq" || q.type === "cloze") && q.choices.some((c) => EMPTY_CHOICE_RE.test(String(c).trim()))) return true;
     if ((q.type === "short" || q.type === "short_answer") && !String(q.answer_text || "").trim()) return true;
+    // 빈칸이 수식어(“밀접하게”)를 뚫은 빈칸 문제는 버린다.
+    if (q.type === "cloze" && /(?:_{2,}|\[\s*\?\s*\]|\(\s*\?\s*\))\s*(?:하게|히|이|로|스럽게|적으로)/.test(t)) return true;
     return false;
   }
 
