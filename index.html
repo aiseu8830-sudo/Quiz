@@ -684,7 +684,8 @@
     }
     const seen = new Set();
     parsed = parsed.filter((q) => {
-      const key = q.question.replace(/\s+/g, " ").trim().slice(0, 80);
+      // 같은 발문이라도 지문이 다르면 다른 문제다 — 지문까지 포함해 중복을 가린다.
+      const key = q.question.replace(/\s+/g, " ").trim();
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
