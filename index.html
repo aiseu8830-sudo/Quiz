@@ -490,7 +490,7 @@
     const marks = (t.match(/[ㄱㄴㄷㄹ]/g) || []).length;
     if (marks < 3) return t;
     t = t.replace(/(^|\s)<보기>\s*(?=[ㄱㄴㄷㄹ])/g, "$1\n<보기>\n");
-    t = t.replace(/\s+(?=[ㄱㄴㄷㄹ](?:\s*[.)])?\s+[가-힣])/g, "\n");
+    t = t.replace(/\s+(?=[ㄱㄴㄷㄹ](?:\s*[.):：])?\s+[가-힣])/g, "\n");
     return t.replace(/\n{2,}/g, "\n").trim();
   }
 
