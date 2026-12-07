@@ -291,6 +291,7 @@
 
   let decks = loadDecks();
   let selectedFiles = [];
+  let autoTitle = "";
   let confirmDeleteId = null;
   let activeDeck = null;
   let activeQueue = [];
@@ -555,7 +556,7 @@
 3. 객관식(mcq)과 빈칸(cloze)은 반드시 **5개의 보기(choices)**가 모두 그럴듯해야 하며 정답 인덱스(answer: 0~4)가 정확해야 한다.
 4. 서답형(short_answer)과 서술형(short)은 choices를 빈 배열([])로 두고 answer_text에 모범 답안을 명확히 적어라.
 5. 모든 문제에는 학생이 이해하기 쉬운 해설(explanation)을 넣어라.
-6. 자료가 `=== [파일명] ===` 구분선으로 여러 파일로 나뉘어 있으면, **한 파일에만 치우치지 말고 모든 파일의 범위에서 고르게** 출제하라.
+6. 자료가 "=== [파일명] ===" 구분선으로 여러 파일로 나뉘어 있으면, **한 파일에만 치우치지 말고 모든 파일의 범위에서 고르게** 출제하라.
 7. 반드시 아래 JSON 객체 형식으로만 응답하라(다른 설명 금지, 문자열 안 큰따옴표는 작은따옴표로 쓸 것).
 {
   "questions": [
@@ -638,9 +639,11 @@
       added++;
     }
     renderFileList();
-    if (added && !$("deckTitle").value.trim()) {
+    const titleInput = $("deckTitle");
+    if (added && (!titleInput.value.trim() || titleInput.value === autoTitle)) {
       const firstBase = selectedFiles[0].name.replace(/\.[^.]+$/, "");
-      $("deckTitle").value = selectedFiles.length > 1 ? `${firstBase} 외 ${selectedFiles.length - 1}개` : firstBase;
+      autoTitle = selectedFiles.length > 1 ? `${firstBase} 외 ${selectedFiles.length - 1}개` : firstBase;
+      titleInput.value = autoTitle;
     }
     if (skipped) setFormError(`지원하지 않는 형식 ${skipped}개는 뺐어요. (PDF · DOCX · HWPX · TXT · MD · CSV만 돼요)`);
     else if (!added && list && list.length) setFormError("이미 올린 파일이라 추가하지 않았어요.");
@@ -859,6 +862,7 @@
       decks.unshift(newDeck);
       saveDecks(decks);
       selectedFiles = [];
+      autoTitle = "";
       $("fileInput").value = "";
       renderFileList();
       $("deckTitle").value = "";
