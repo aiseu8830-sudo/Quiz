@@ -193,11 +193,11 @@
         <div class="field">
           <label for="quizMode">문제 유형</label>
           <select id="quizMode">
-            <option value="mix">혼합 (객관식·빈칸·서답·서술)</option>
-            <option value="mcq">5지선다 객관식</option>
-            <option value="cloze">빈칸 채우기</option>
-            <option value="short_answer">서답형 (단답 입력)</option>
-            <option value="short">서술형 (개념 서술)</option>
+            <option value="mix">혼합 (실제 시험지처럼)</option>
+            <option value="mcq">5지선다 객관식 (어법·빈칸·순서 포함)</option>
+            <option value="cloze">빈칸 추론</option>
+            <option value="short_answer">서답형 (단답·고쳐쓰기)</option>
+            <option value="short">서술형 (조건부)</option>
           </select>
         </div>
       </div>
@@ -223,7 +223,7 @@
       </div>
 
       <div id="formError" class="error-box hidden"></div>
-      <button type="button" class="btn btn-primary" id="generateBtn">✨ AI로 시험문제 만들기</button>
+      <button type="button" class="btn btn-primary" id="generateBtn">✨ 실제 시험지처럼 문제 만들기</button>
     </div>
 
     <div class="card" style="margin-top: 16px;">
@@ -453,7 +453,7 @@
       } catch (err) {
         lastErr = err;
         const msg = String(err?.message || err);
-        const retriable = [400, 402, 403, 404, 408, 429, 500, 502, 503, 504].includes(err?.status) ||
+        const retriable = [400, 402, 403, 404, 408, 413, 429, 500, 502, 503, 504].includes(err?.status) ||
           /rate.?limit|busy|overload|timed? ?out|provider returned error|no endpoints|guardrail|unavailable/i.test(msg);
         if (!retriable) throw err;
         await new Promise((r) => setTimeout(r, 800));
@@ -494,9 +494,12 @@
     }
   }
 
-  // <보기>의 ㄱ·ㄴ·ㄷ·ㄹ이 한 줄로 붙어 나오면 줄을 나눠 시험지처럼 보이게 한다.
+  // <보기>의 ㄱ·ㄴ·ㄷ·ㄹ, 순서형의 (A)(B)(C) 단락이 한 줄로 붙어 나오면 줄을 나눠 시험지처럼 보이게 한다.
   function formatQuestionText(text) {
     let t = String(text || "").trim();
+    // 순서형: (A)(B)(C) 세 단락이 붙어 있으면 단락마다 줄을 바꾼다.
+    const abc = (t.match(/\((?:A|B|C)\)/g) || []).length;
+    if (abc >= 3) t = t.replace(/\s+(?=\((?:A|B|C)\)\s)/g, "\n").replace(/\n{2,}/g, "\n").trim();
     if (!/[ㄱㄴㄷㄹ]/.test(t)) return t;
     const marks = (t.match(/[ㄱㄴㄷㄹ]/g) || []).length;
     if (marks < 3) return t;
@@ -517,8 +520,9 @@
       const passageField = String(raw.passage || raw.passage_text || raw.passageText || raw.text_passage || "").trim();
       if (passageField && !PASSAGE_TAG_RE.test(question)) question = `${question}\n[지문] ${passageField}`;
       const choicesRaw = raw.choices || raw.options || raw.answers || [];
+      // 기호만 있는 선지(어법·어휘·삽입의 ①~⑤)는 지우지 말고 그대로 살린다.
       let choices = (Array.isArray(choicesRaw) ? choicesRaw : [])
-        .map((c) => String(c == null ? "" : c).replace(/^\s*[①-⑳]\s*/, "").trim())
+        .map((c) => String(c == null ? "" : c).replace(/^\s*[①-⑳]\s*(?=\S)/, "").replace(/^\s*[ㄱ-ㅎ]\s*[.)]\s+/, "").trim())
         .filter((c) => c.length > 0);
       // 선지가 ①~⑤ 기호뿐이고 진술이 발문 안에 들어 있는 경우, 발문에서 선지를 다시 세운다(상황 제시형).
       if (choices.length < 2 && /[①-⑤]/.test(question) && (String(question).match(/[①-⑤]/g) || []).length >= 3) {
@@ -538,11 +542,19 @@
         if (raw.answer_text || raw.answerText) type = "short_answer";
         else continue;
       }
+      // 기호 선지 문제는 answer_text에 적힌 기호(③)를 정답으로 우선 읽는다(0부터 세는 번호와 헷갈리지 않게).
+      const symbolOnly = choices.length >= 2 && choices.every((c) => /^[①-⑤]$/.test(c));
+      let answerSrc = raw.answer;
+      if (symbolOnly) {
+        const sig = String(raw.answer_text || raw.answerText || raw.answer || "").match(/[①-⑤]/);
+        if (sig) answerSrc = sig[0];
+      }
       out.push({
         type,
+        fmt: String(raw.fmt || raw.format || "").trim(),
         question,
         choices: type === "short" || type === "short_answer" ? [] : choices,
-        answer: resolveAnswerIndex(raw.answer, choices),
+        answer: resolveAnswerIndex(answerSrc, choices),
         answer_text: String(raw.answer_text || raw.answerText || (type === "short" || type === "short_answer" ? (raw.answer ?? "") : "") || ""),
         explanation: String(raw.explanation || raw.explain || "")
       });
@@ -552,6 +564,9 @@
 
   function resolveAnswerIndex(answer, choices) {
     if (!choices.length) return 0;
+    // "③"처럼 기호로 준 정답은 그 기호의 자리로 바꾼다.
+    const sig = String(answer == null ? "" : answer).match(/[①-⑤]/);
+    if (sig) return Math.min(Math.max(0, CIRCLED.indexOf(sig[0])), choices.length - 1);
     const numeric = typeof answer === "number" ? answer : parseInt(String(answer == null ? "" : answer).replace(/[^0-9-]/g, ""), 10);
     if (!Number.isFinite(numeric)) return 0;
     const labeled = choices.every((c) => /^\s*\d+\s*[.)]/.test(c));
@@ -564,72 +579,234 @@
     return 0;
   }
 
-  // 문제 생성 요청 한 번. 재출제(top-up)에도 같은 지시문을 쓴다.
-  async function requestQuestions(clipped, images, modeDesc, count, extraNote) {
-    // 자료가 영어 지문·영한 단어장이면 영어 내신 출제 지시를 덧붙인다.
-    const isEnglishMaterial = (() => {
-      const eng = (String(clipped || "").match(/[A-Za-z]/g) || []).length;
-      const kor = (String(clipped || "").match(/[가-힣]/g) || []).length;
-      return eng >= 200 && eng >= kor * 1.5;
-    })();
-    const englishGuide = isEnglishMaterial ? `
+  // ─────────────────────────────────────────────────────────────────────
+  // 실제 시험지 문항 규격
+  // 조사·분석 원문: work/quiz-exam-blueprint.md
+  //  · 수능·학평 영어 18~45번(어법 29, 어휘 30, 빈칸 31~34, 순서 36~37,
+  //    삽입 38~39, 요약 40)과 고1 통합사회 학평·내신의 (가)(나) 비교 /
+  //    갑·을 비판 / <보기> 조합 / 사례 적용 형식을 그대로 옮겼다.
+  // ─────────────────────────────────────────────────────────────────────
+  const CIRCLED = "①②③④⑤";
+  const BLANK_RE = /_{3,}|\[\s*\?\s*\]|\(\s*\?\s*\)|\[\s*빈\s*칸\s*\]/;
+  const blankCount = (t) => (String(t || "").match(/_{3,}|\[\s*\?\s*\]|\(\s*\?\s*\)/g) || []).length;
+  function hasFiveMarks(text) {
+    const t = String(text || "");
+    return Array.from(CIRCLED).every((c) => t.includes(c));
+  }
+  function isEnglishText(t) {
+    const eng = (String(t || "").match(/[A-Za-z]/g) || []).length;
+    const kor = (String(t || "").match(/[가-힣]/g) || []).length;
+    return eng >= 200 && eng >= kor * 1.5;
+  }
 
-[영어 자료일 때 — 영어 내신 출제]
-- 이 자료는 영어 지문과 영한 단어 목록이다. 발문(지시문)과 해설은 한국어로 쓰고, 지문은 영어 원문을 그대로 쓴다.
-  발문 예: “다음 글의 빈칸에 들어갈 말로 가장 적절한 것은?”, “다음 글의 내용과 일치하지 않는 것은?”, “다음 글의 주제로 가장 적절한 것은?”, “다음 우리말에 해당하는 영어 표현을 쓰시오.”
-  “What does …?”, “Which of the following …?” 같은 영어 발문은 쓰지 않는다.
-- 유형별 선지: 빈칸 추론(cloze)·어휘 문제의 선지는 **모두 영어 단어·어구 5개**(우리말 선지 금지, 길이·품사를 비슷하게). 내용 일치/불일치·주제·요지 문제의 선지는 우리말 요약 5개로 낸다.
-- 영어 지문에서는 ① 내용 일치/불일치 ② 빈칸 추론 ③ 어휘(문맥상 의미) ④ 주제·요지 ⑤ <보기> 판별(ㄱ·ㄴ·ㄷ·ㄹ)을 고르게 낸다.
-- 객관식·빈칸(cloze)은 예외 없이 선지 5개를 채운다(선지 없이 빈칸만 내지 마라). 빈칸은 관사·전치사·대명사·be동사가 아니라 핵심 내용어만 뚫는다.
-- <보기>형은 ㄱ·ㄴ·ㄷ·ㄹ 진술을 문제 본문에 모두 적고, 선지는 ① ㄱ ② ㄴ ③ ㄱ, ㄷ ④ ㄴ, ㄷ ⑤ ㄱ, ㄴ, ㄷ 같은 조합으로 낸다.
-- 지문 문장을 그대로 옮긴 선지는 피하고 바꿔 쓰기(paraphrase)로 낸다. 내용 불일치 문제의 오답 선지는 지문에 없는 내용으로 만든다.
-- 내용 일치/불일치·주제·요지·빈칸 문제도 지문을 가리키는 발문이면, 그 영어 지문을 question 안에 「지문」 표시와 함께 그대로 옮겨 적는다(영어 원문 그대로, 번역하지 않는다). 발문만 있고 지문이 없는 문제는 내지 않는다.
-- 영한 단어 목록의 표현은 답을 영어로 쓰게 한다: “다음 우리말에 해당하는 영어 표현을 쓰시오.”(answer_text·keywords는 영어), “다음 영어 표현의 뜻으로 가장 적절한 것은?”(선지 5개는 우리말 뜻).
-- 서술형은 “다음 글의 요지를 우리말로 두 문장 이내로 서술하시오” 형태로 내고 answer_text에 모범 답안을 쓴다. 모범 답안은 지문 영어 문장을 그대로 옮기지 말고, 지문에 없는 말로 새로 압축한 한국어 요약으로 쓴다(지문 표현을 3어절 넘게 연속으로 베끼지 않는다). 지문 문장을 그대로 답으로 주는 서술형은 내지 않는다.
-- 해설은 한국어로 쓰고 근거가 된 영어 문장을 함께 적는다.` : "";
-    const systemPrompt = `너는 한국 고등학교 내신(중간·기말)과 모의고사를 20년 넘게 출제해 온 출제 전문 교사다.
+  // 유형마다: 화면에 보일 이름 · 프롬프트에 넣을 규격 · 생성 뒤 형식 검사
+  const EXAM_FORMATS = {
+    en_detail: {
+      label: "내용 일치·불일치",
+      spec: '발문 "다음 글의 내용과 일치하지 않는 것은?"(또는 "일치하는 것은?"). 지문 6~9문장. 선지는 한국어 요약 5개. 일치하는 선지 4개는 지문과 정확히 맞고, 정답(불일치) 선지 하나만 지문의 주체·대상·인과·범위를 바꿔 교묘하게 어긋나게 만든다(지문에 아예 없는 새 소재를 정답으로 쓰지 마라).',
+      check: (q) => q.choices.length >= 4,
+    },
+    en_main: {
+      label: "주제·요지·제목",
+      spec: '발문 "다음 글의 주제로 가장 적절한 것은?"(또는 "요지로", "제목으로"). 지문 6~9문장. 선지 5개는 한국어로 지문 문장을 그대로 옮기지 말고 바꿔 쓴다. 오답은 지엽적 내용, 지문 일부만 담은 것, 주제와 반대 방향의 말로 만든다.',
+      check: (q) => q.choices.length >= 4,
+    },
+    en_implicit: {
+      label: "함축 의미",
+      spec: '발문 "밑줄 친 (표현)이 다음 글에서 의미하는 바로 가장 적절한 것은?" 지문 속 비유·속담 표현을 「 」로 묶어 제시한다(예: 「a double-edged sword」). 선지 5개는 한국어. 지문에 나온 말을 그대로 옮기지 말고 문맥적 의미로 바꿔 쓴다.',
+      check: (q) => /밑줄 친|「/.test(q.question),
+    },
+    en_grammar: {
+      label: "어법 ①~⑤",
+      spec: '발문 "다음 글의 밑줄 친 부분 중, 어법상 틀린 것은?" 지문 6~8문장. 밑줄 다섯 곳을 문장 안에 ①~⑤ 기호로 표시한다(예: "The number of applicants ① have increased …"). 지문에 ①~⑤를 빠짐없이 넣고 다섯 밑줄 자리를 서로 다른 문장에 둔다. 다섯 중 하나만 틀리고 나머지 넷은 문법적으로 옳아야 한다. 옳은 자리에는 학생이 틀렸다고 착각하기 쉬운 표현(수일치·분사·관계사·병렬·시제·가정법·대명사·동명사/to부정사·형용사/부사)을 둔다. choices는 ["①","②","③","④","⑤"] 기호만이고, answer_text에도 정답 기호(예: "③")를 적는다.',
+      check: (q) => hasFiveMarks(q.question) && q.choices.length >= 5,
+    },
+    en_vocab: {
+      label: "어휘 ①~⑤",
+      spec: '발문 "다음 글의 밑줄 친 부분 중, 문맥상 낱말의 쓰임이 적절하지 않은 것은?" 지문에 ①~⑤ 다섯 낱말을 표시하고 그중 하나만 문맥과 반대되거나 어긋나는 말로 바꿔 놓는다(나머지 넷은 원문 그대로). 바꾼 낱말은 철자·품사가 아니라 뜻이 문맥과 어긋나야 한다(예: reduce ↔ increase). 바꾼 자리 때문에 문장의 어법이 깨지지 않도록 같은 품사·같은 형태로 바꾼다. choices는 기호만, answer_text에 정답 기호.',
+      check: (q) => hasFiveMarks(q.question) && q.choices.length >= 5,
+    },
+    en_cloze: {
+      label: "빈칸 추론(구·절)",
+      spec: '발문 "다음 글의 빈칸에 들어갈 말로 가장 적절한 것은?" 지문 6~9문장, 빈칸은 한 문항에 하나만 두고, 한 단어가 아니라 3~6단어의 구·절을 ____(밑줄 4개)로 표시한다(빈칸을 여러 개 뚫는 (A)(B)(C)(D)형은 내지 마라). 빈칸은 문장 첫머리의 대명사(It·This)·접속사 자리가 아니라, 문단의 논지를 담은 서술어·목적어·보어 자리를 뚫는다. 선지 5개는 영어 어구로 길이·문법 구조를 비슷하게 맞추되 서로 다른 의미여야 한다. 정답은 지문 논지를 압축한 말이어야 하고, 지문에 그대로 나오는 표현을 정답으로 쓰지 않는다(빈칸은 지문에 없는 말로 추론하게 한다). 「Researchers call this practice ____」처럼 지문이 용어를 정의하는 자리는 빈칸으로 쓰지 말고, 문단의 논지(원인-결과·주장)를 압축한 어구를 뚫는다. 오답은 인과를 뒤집은 말, 일부만 맞는 말, 반대 방향의 말로 만든다. 빈칸을 뚫을 만한 논지가 없으면 지문의 핵심 주장 문장을 빈칸으로 만든다.',
+      check: (q) => blankCount(q.question) === 1 && q.choices.length >= 4,
+    },
+    en_order: {
+      label: "글의 순서 (A)(B)(C)",
+      spec: '발문 "주어진 글 다음에 이어질 글의 순서로 가장 적절한 것은?" 주어진 글과 (A)(B)(C) 세 단락이 한 편의 글로 이어지도록 같은 주제로 쓰고, 네 단락을 문제 본문에 모두 싣는다(단락당 2~3문장). 선지 5개는 "① (A)-(C)-(B)" 같은 순서 조합(정답 1개, 나머지는 그럴듯한 오답). 단락 첫머리에 연결어·지시어 단서(However, This, Such a)를 남겨 논리로 풀 수 있게 한다. (A)(B)(C)는 논리 순서와 다르게 배열해 제시하고, 정답이 (A)-(B)-(C)가 되는 문제는 내지 마라.',
+      check: (q) => {
+        const t = q.question;
+        if (!(/\(A\)/.test(t) && /\(B\)/.test(t) && /\(C\)/.test(t))) return false;
+        // 발문 다음 줄부터 (A) 앞까지에 주어진 글이 있어야 한다.
+        const before = t.slice(0, t.indexOf("(A)"));
+        const body = before.includes("\n") ? before.slice(before.indexOf("\n") + 1) : "";
+        if (body.replace(/\s/g, "").length < 30) return false;
+        // 정답이 (A)-(B)-(C)면 제시된 순서 그대로라 풀 의미가 없다.
+        const key = String(q.choices[q.answer] || "").replace(/[\s①-⑤\-–—]/g, "").toUpperCase();
+        return key !== "ABC";
+      },
+    },
+    en_insert: {
+      label: "문장 삽입 ①~⑤",
+      spec: '발문 "글의 흐름으로 보아, 주어진 문장이 들어가기에 가장 적절한 곳은?" 지문 단락 사이에 ①~⑤ 위치 표시를 넣고, 들어갈 문장을 「[주어진 문장] ...」 줄로 함께 제시한다. choices는 기호만, answer_text에 정답 기호.',
+      check: (q) => hasFiveMarks(q.question) && q.choices.length >= 5 && /(?:\[|【)?\s*주어진\s*문장\s*(?:\]|】)?\s*[:：]/.test(q.question),
+    },
+    en_summary: {
+      label: "요약문 (A)(B)",
+      spec: '발문 "다음 글의 내용을 한 문장으로 요약하고자 한다. 빈칸 (A)와 (B)에 들어갈 말로 가장 적절한 것은?" 지문 6~9문장을 제시하고, 요약문은 영어 한 문장으로 쓰며 (A) ____와 (B) ____를 넣는다. 선지 5개도 영어로 "(A) … (B) …" 짝을 만들고, 정답 어구는 지문에 그대로 있는 말이 아니라 바꿔 쓴 표현으로 한다(우리말 선지 금지).',
+      check: (q) => /\(A\)/.test(q.question) && /\(B\)/.test(q.question) && q.choices.length >= 4,
+    },
+    en_writing: {
+      label: "서술형(조건 영작·어법 고쳐쓰기)",
+      spec: '내신 서술형. 다음 중 하나로 낸다. (a) 조건 영작: "우리말과 같은 뜻이 되도록 <조건>에 맞게 빈칸에 알맞은 말을 쓰시오." 우리말 해석 + <조건>(사용할 표현·단어 수·구문)을 제시하고 answer_text는 영어 정답. (b) 어법 고쳐쓰기: "밑줄 친 ①~⑤ 중 어법상 틀린 것을 찾아 바르게 고치시오." 지문에 ①~⑤를 표시하고 answer_text는 "③ → has" 형식. (c) 요약 서술: "다음 글의 요지를 우리말로 두 문장 이내로 서술하시오." answer_text는 지문 표현을 베끼지 않은 한국어 요약.',
+      check: (q) => (q.type === "short" || q.type === "short_answer") && q.answer_text.trim().length >= 3,
+    },
+    en_word_fix: {
+      label: "어법 고쳐쓰기",
+      spec: '발문 "다음 글의 밑줄 친 ①~⑤ 중 어법상 틀린 것을 찾아 바르게 고치시오." 지문에 ①~⑤를 표시하고, answer_text는 "③ → has"처럼 기호와 고친 형태를 함께 쓴다. (또는 "문맥상 낱말의 쓰임이 적절하지 않은 것을 찾아 바르게 고치시오.") 지문 안에 ①~⑤가 모두 있어야 한다.',
+      check: (q) => hasFiveMarks(q.question) && q.answer_text.trim().length >= 3,
+    },
+    ko_case: {
+      label: "사례 적용",
+      spec: '구체적 사례(판례·정책·대화·통계·신문 기사)를 문제 본문에 제시하고 "다음 사례에 대한 설명으로 옳은 것은?"으로 묻는다. 사례는 자료에 없는 새 상황이어도 되지만, 풀이에 필요한 개념은 자료 안에 있어야 한다.',
+      check: (q) => q.choices.length >= 4,
+    },
+    ko_bogi: {
+      label: "<보기> ㄱ~ㄹ 조합",
+      spec: '<보기> ㄱ·ㄴ·ㄷ·ㄹ 네 진술을 문제 본문에 줄바꿈해 모두 적고 "옳은 것만을 <보기>에서 있는 대로 고른 것은?"으로 묻는다. 선지는 ① ㄱ ② ㄴ ③ ㄱ, ㄷ ④ ㄴ, ㄷ ⑤ ㄱ, ㄴ, ㄷ 같은 조합. 진술 하나는 조건·한계를 빠뜨리거나 주체를 바꾼 함정으로 만든다.',
+      check: (q) => /<보기>/.test(q.question) && /ㄱ/.test(q.question) && /ㄹ/.test(q.question),
+    },
+    ko_compare: {
+      label: "(가)(나) 관점 비교",
+      spec: '(가), (나) 두 관점·제도·사상가의 입장을 각 2~3문장으로 제시하고 "다음 (가), (나)에 대한 설명으로 옳은 것은?" 또는 <보기> 조합으로 묻는다. 선지에는 한쪽의 특징을 다른 쪽 것으로 바꿔치기한 함정을 넣는다.',
+      check: (q) => /\(가\)/.test(q.question) && /\(나\)/.test(q.question),
+    },
+    ko_dialogue: {
+      label: "갑·을 입장 비판",
+      spec: '갑·을(필요하면 병)의 대화·토론을 "갑: … / 을: …" 형식으로 제시하고 "갑의 입장에서 을의 입장에 대해 제기할 수 있는 비판으로 가장 적절한 것은?"으로 묻는다. 정답은 을의 전제를 정확히 반박한다. 오답은 갑과 을이 함께 인정하는 것을 비판하거나, 무관한 비판이거나, 갑 자신을 비판하는 선지.',
+      check: (q) => /갑\s*[:：]/.test(q.question) && /을\s*[:：]/.test(q.question),
+    },
+    ko_term: {
+      label: "서답형 개념 쓰기",
+      spec: '"다음 설명에 해당하는 개념을 쓰시오." 설명 2~3문장, answer_text는 개념어 하나(또는 두 개).',
+      check: (q) => q.answer_text.trim().length > 0,
+    },
+    ko_short: {
+      label: "서술형(조건부)",
+      spec: '조건이 붙은 서술형. "~의 정의와 한계를 모두 포함하여 서술하시오.", "자료의 수치를 근거로 ~을 설명하시오."처럼 조건을 2개 이상 붙인다. answer_text는 채점 기준 세 요소(개념 정의 - 자료·근거 - 결론)를 갖춘 모범답안.',
+      check: (q) => q.type === "short" && q.answer_text.trim().length >= 15,
+    },
+    ko_cloze: {
+      label: "빈칸(핵심 개념어)",
+      spec: '핵심 개념어·원리를 뚫은 빈칸. 조사·접속사·수식어는 빈칸으로 만들지 않는다. 선지 5개는 같은 단원의 개념어로 채운다.',
+      check: (q) => BLANK_RE.test(q.question),
+    },
+  };
+
+  // 시험지처럼 번호 순서대로 유형을 미리 정한다(영어: 내용→어법→빈칸→어휘→요약→순서→삽입→함축→서술).
+  const EXAM_CYCLES = {
+    en: ["en_detail", "en_grammar", "en_cloze", "en_vocab", "en_summary", "en_order", "en_insert", "en_main", "en_implicit", "en_writing"],
+    ko: ["ko_case", "ko_bogi", "ko_compare", "ko_short", "ko_dialogue", "ko_term"],
+  };
+  function buildExamPlan(count, lang, mode) {
+    let cycle;
+    if (lang === "en") {
+      if (mode === "cloze") cycle = ["en_cloze"];
+      else if (mode === "short") cycle = ["en_writing"];
+      else if (mode === "short_answer") cycle = ["en_word_fix"];
+      else if (mode === "mcq") cycle = ["en_detail", "en_grammar", "en_cloze", "en_vocab", "en_summary", "en_order", "en_insert", "en_main", "en_implicit"];
+      else cycle = EXAM_CYCLES.en;
+    } else {
+      if (mode === "cloze") cycle = ["ko_cloze"];
+      else if (mode === "short") cycle = ["ko_short"];
+      else if (mode === "short_answer") cycle = ["ko_term"];
+      else if (mode === "mcq") cycle = ["ko_case", "ko_bogi", "ko_compare", "ko_dialogue"];
+      else cycle = EXAM_CYCLES.ko;
+    }
+    return Array.from({ length: Math.max(1, count) }, (_, i) => cycle[i % cycle.length]);
+  }
+  function formatOk(q) {
+    const f = EXAM_FORMATS[q && q.fmt];
+    if (!f || typeof f.check !== "function") return true;
+    return f.check(q);
+  }
+
+  const REPLY_RULE = "반드시 아래 JSON 객체 하나로만 답한다(설명·인사말 금지, 문자열 안의 큰따옴표는 작은따옴표로). 키와 문자열은 큰따옴표로 감싼 표준 JSON만 쓰고, 파이썬 딕셔너리 표기(작은따옴표)는 쓰지 마라(형식 오류로 버려진다).";
+
+  const COMMON_RULES = `[절대 금지 — 어기면 그 문제는 버려지고 다시 내야 한다]
+1. 자료에 남아 있는 단원명·대단원/소단원 제목·책 이름·출판사·저자·머리말·목차·쪽수·학습 목표·활동 안내("토론해 보자", "조사해 보자")는 문제의 소재로 쓰지 마라.
+2. "다음 단원의 제목은?", "~의 학습 목표는?", "이 글의 출처는?"처럼 제목·명칭을 맞히는 문제, 자료의 겉모습을 묻는 문제를 내지 마라.
+3. 연도·인명·숫자만 외우게 하는 지엽적 문제를 내지 마라. (개념 이해에 필요한 핵심 수치·사례를 지문 안에 넣는 것은 좋다.)
+4. "~은 무엇인가?"로 끝나 답이 한 단어뿐인 밋밋한 문제를 반복하지 마라.
+5. 요지·주제·내용 정리·서술형에서 지문 문장을 그대로 모범답안(answer_text)으로 쓰지 마라. 모범답안은 지문에 없는 말로 핵심 논지를 새로 압축·요약한다. 지문을 보여 주고 그 문장을 답으로 주는 문제는 내지 마라.
+
+[모든 문제 공통 — 실제 시험지 규칙]
+1. 문제 본문과 선지만 읽고 풀 수 있어야 한다(완전 자립형). 지문을 「(생략)」·「…」으로 줄이지 말고 필요한 문단을 끝까지 적는다. "다음 글에서…", "위 글의…", "다음 사례에…"처럼 자료를 가리키는 발문을 쓰면, 그 지문·사례를 question 안에 발문 다음 줄에 [지문] 표시를 하고 실제로 적어 넣는다. 지문 없이 가리키기만 하는 문제는 버려진다.
+2. 객관식·빈칸은 선지 5개. "옳지 않은 것은?"처럼 부정형으로 물을 때는 나머지 4개가 자료 기준으로 모두 옳아야 하고, 정답 선지만 명백히 틀려야 한다.
+3. 다섯 선지 모두 그럴듯해야 한다. 뻔히 틀린 말, 말장난, "모두 옳다/모두 틀리다"식 회피 선지는 금지.
+4. 해설에는 정답의 근거와 오답이 왜 틀렸는지를 2문장 이내로 짧게 적는다.
+5. 선지 문자열 앞에 ①·ㄱ·1. 같은 번호나 기호를 붙이지 마라(선지는 내용만 쓴다). 기호 선지 문제만 예외로 ①~⑤ 기호 자체가 선지다.
+6. 선지를 다 만든 뒤 스스로 검토하라. 정답이 정확히 하나인지, 옳은 진술이 오답 선지에 섞이지 않았는지, 다섯 선지가 서로 겹치지 않는지 확인하고 어긋나면 다시 만들어라.
+7. ${REPLY_RULE}`;
+
+  const EN_RULES = `[영어 시험지 규격]
+- 발문(지시문)과 해설은 한국어, 지문은 영어 원문 그대로. "What does …?", "Which of the following …?" 같은 영어 발문은 쓰지 않는다.
+- 선지 언어: 어법·어휘·삽입은 기호 ["①","②","③","④","⑤"]만(다섯 기호 자체가 선지다). 빈칸은 영어 어구 5개(길이·문법 구조를 비슷하게, 우리말 선지 금지). 내용·주제·요지·제목·함축 의미는 한국어 선지.
+- 지문 속 밑줄은 기호로 표시한다: "① have increased"처럼 ①~⑤를 밑줄 친 표현 바로 앞에 붙여 쓴다.
+- 지문은 자료의 영어 문장으로만 구성한다. 자료가 짧으면 같은 자료의 문장을 이어 붙여 6~9문장(80~170단어)으로 만들어라. 자료에 없는 새 주제(다른 소재)의 지문을 지어내지 않는다.
+- 영한 단어 목록의 표현은 "다음 우리말에 해당하는 영어 표현을 쓰시오"(answer_text는 영어) 또는 "다음 영어 표현의 뜻으로 가장 적절한 것은?"(선지 5개는 우리말 뜻)으로 낸다.`;
+
+  const KO_RULES = `[통합사회·사회 시험지 규격]
+- 발문은 교과서·모의고사 말투 그대로 쓴다: "다음 사례에 대한 설명으로 옳은 것은?", "옳은 것만을 <보기>에서 있는 대로 고른 것은?", "다음 (가), (나)에 대한 설명으로 옳은 것은?", "갑의 입장에서 을의 입장에 대해 제기할 수 있는 비판으로 가장 적절한 것은?".
+- <보기>형은 ㄱ·ㄴ·ㄷ·ㄹ 네 진술을 문제 본문에 줄바꿈해 모두 적는다(학생은 원본 자료를 볼 수 없다). 진술마다 참·거짓을 먼저 확정하고, 옳은 진술이 모두 들어간 조합이 정확히 하나만 남도록 선지 5개를 고른다. 옳은 진술을 오답 조합에만 넣거나, 틀린 진술을 정답 조합에 넣지 마라.
+- 사례·표·대화·판례는 문제 본문에 실제로 적는다. "위 그림", "다음 자료"만 가리키는 문제는 버려진다. [지문]에는 자료만 적고, 발문은 하나만 쓴다(자료 안에 질문을 또 넣지 마라).
+- (가), (나) 문제의 선지는 (가)·(나)의 문장을 그대로 옮기지 말고, 두 입장을 비교·평가한 진술로 만든다.
+- 선지 함정은 ⓐ A의 특징을 B의 것으로 바꿔치기 ⓑ 조건·한계 누락 ⓒ 인과 뒤집기 ⓓ 주체/대상 바꾸기 ⓔ "항상·모두·오직" 극단 한정 ⓕ 부분을 전체로.
+- 서술형 answer_text는 채점 기준 세 요소(개념 정의 - 자료·근거 - 결론)를 갖춘 모범답안으로 쓴다.`;
+
+  function buildSystemPrompt(lang, plan, count) {
+    const en = lang === "en";
+    const planLines = plan
+      .map((id, i) => `${i + 1}번 [${id} · ${EXAM_FORMATS[id].label}] ${EXAM_FORMATS[id].spec}`)
+      .join("\n");
+    return `너는 한국 고등학교 내신(중간·기말)과 전국연합학력평가(모의고사)를 20년 넘게 출제해 온 출제 전문 교사다.
 사용자가 올린 학습 자료의 **본문 개념**만으로, 실제 시험지에 그대로 들어갈 수 있는 문제를 정확히 ${count}문제 출제하라.
 
-[절대 금지 — 어기면 그 문제는 버려지고 다시 내야 한다]
-1. 자료에 남아 있는 단원명·대단원/소단원 제목·책 이름·출판사·저자·머리말·목차·쪽수·학습 목표·활동 안내(“토론해 보자”, “조사해 보자”)는 절대 문제의 소재로 쓰지 마라.
-2. “다음 단원의 제목은?”, “~의 학습 목표는?”, “이 글의 출처는?”처럼 제목·명칭을 맞히는 문제, 자료의 겉모습을 묻는 문제를 내지 마라.
-3. 연도·인명·숫자만 외우게 하는 지엽적 문제를 내지 마라. (개념 이해에 필요한 핵심 수치·사례는 지문 안에 넣어 활용하는 것은 좋다.)
-4. 교과서 문장을 그대로 베껴 “~은 무엇인가?”로 끝나는, 답이 한 단어뿐인 밋밋한 문제를 반복하지 마라.
-4-1. 요지·주제·내용 정리·서술형에서 지문(본문) 문장을 그대로 모범답안(answer_text)으로 쓰지 마라. 지문을 보여 주고 그 문장을 그대로 답으로 주는 문제(예: “다음 문장의 요지를 서술하시오” + 원문 그대로)는 내지 마라. 모범답안은 지문에 없는 말로 핵심 논지를 새로 압축·요약해 쓰고, 지문 표현을 3어절 넘게 연속으로 베끼지 않는다. 요지·주제 문제의 선지도 지문 문장을 그대로 옮기지 말고 바꿔 쓰기로 낸다.
+${COMMON_RULES}
 
-[출제 기준 — 한국 학교 시험 스타일]
-1. 핵심 개념의 정의와 원리, 개념 간 비교·대조, 원인과 결과, 구체적 사례·상황에의 적용, 잘못된 설명(오개념) 찾기 중에서 고르게 낸다.
-2. 객관식(mcq)은 5지선다이며, **객관식의 절반 이상은 단순 한 줄 질문이 아니라** 다음 두 형식으로 낸다.
-   (가) 사례·상황 제시형: 구체적 사례나 상황을 문제 본문에 서술하고 “다음 사례에 대한 설명으로 옳은 것은?”처럼 묻는다.
-   (나) <보기> 조합형: ㄱ·ㄴ·ㄷ·ㄹ 네 개의 진술을 제시하고 “옳은 것만을 <보기>에서 있는 대로 고른 것은?”으로 묻는다. 선지는 ① ㄱ ② ㄴ ③ ㄱ, ㄷ ④ ㄴ, ㄷ ⑤ ㄱ, ㄴ, ㄷ처럼 조합으로 구성한다.
-   - <보기>의 ㄱ·ㄴ·ㄷ·ㄹ은 실제 내용을 문제 본문 안에 모두 적는다(학생은 원본 자료를 볼 수 없다).
-3. 5개 선지 모두 그럴듯해야 한다. 정답은 교과서 개념과 정확히 맞고, 오답은 **흔한 오개념**으로 만든다(개념을 반대로 쓰기, 원인과 결과 뒤집기, 다른 개념과 섞기, 범위를 과장하기). 뻔히 틀린 말, 말장난, “모두 옳다/모두 틀리다”식 회피 선지는 금지한다.
-4. 빈칸(cloze)은 조사·접속사·일반 명사·부사가 아니라 **핵심 개념어나 원리**만 뚫는다. “매우, 밀접하게, 크게, 대부분” 같은 수식어는 절대 빈칸으로 만들지 마라. 교과서 문장을 그대로 쓰되 빈칸 자리에 [   ?   ]를 넣는다.
-5. 서답형(short_answer)은 문장의 한 단어를 뚫는 방식이 아니라, **설명을 제시하고 개념 이름을 쓰게 하는** “다음 설명에 해당하는 개념을 쓰시오” 형태로 낸다. 서술형(short)은 “~의 원리/차이점을 두 가지 이상 포함하여 서술하시오”처럼 **조건이 붙은 학교 시험 단골 형태**로 내고, answer_text에는 채점 기준이 될 모범 답안을 쓴다.
-5-1. “옳지 않은 것은?”처럼 부정형으로 물을 때는 나머지 4개 선지가 자료 기준으로 **모두 옳아야** 하고, 정답 선지만 명백히 틀려야 한다. 옳은 설명을 오답 선지에 넣지 마라.
-6. 모든 문제는 문제 본문과 선지만 읽고 풀 수 있어야 한다(완전 자립형).
-   (가) 지문을 가리키는 발문 — “다음 글에서 언급되지 않은 것은?”, “다음 글의 내용과 일치하지 않는 것은?”, “위 글의 내용으로 옳은 것은?”, “다음 글의 주제로 가장 적절한 것은?”, “다음 글의 빈칸에 들어갈 말로 가장 적절한 것은?” — 을 쓸 때는 **그 지문을 question 필드 안에 실제로 적어 넣어라**. 발문 다음 줄에 「지문」 표시(대괄호로 [지문])를 쓰고, 그 뒤에 해당 지문(영어·한국어 원문 전체 또는 문제를 풀 만큼의 핵심 문단 3~5문장)을 그대로 옮겨 적는다.
-   (나) 지문 없이 “다음 글”, “위 글”, “본문”만 가리키는 문제, 실제 내용 없이 “위 그림”, “다음 자료”만 가리키는 문제는 쓰지 않는다(학생은 원본 자료를 볼 수 없다).
-   (다) 지문을 붙이는 문제는 선지 4개를 지문에 실제로 있는 내용으로, 나머지 1개(정답)만 지문에 없는 내용으로 만든다.
-7. 자료가 여러 파일이면 모든 파일에서 고르게 낸다.
-8. 해설(explanation)에는 정답의 근거와, 오답이 왜 틀렸는지를 적는다.${englishGuide}
-9. 반드시 아래 JSON 객체 하나로만 답한다(설명·인사말 금지, 문자열 안의 큰따옴표는 작은따옴표로). 키와 문자열은 **큰따옴표**로 감싼 표준 JSON만 쓰고, 파이썬 딕셔너리 표기(작은따옴표)는 쓰지 마라(형식 오류로 버려진다).
+${en ? EN_RULES : KO_RULES}
+
+[이번 세트의 출제 배분 — 번호 순서와 유형을 그대로 지켜라]
+${planLines}
+
+[답 형식]
 {
   "questions": [
     {
+      "fmt": "배분표에 적힌 영문 id 그대로(예: en_grammar)",
       "type": "mcq" | "cloze" | "short_answer" | "short",
-      "question": "문제 본문. 지문을 가리키는 문제면 발문 다음 줄에 [지문]을 쓰고 해당 지문을 그대로 적는다. <보기>형이면 ㄱ·ㄴ·ㄷ·ㄹ 진술을 줄바꿈해 모두 적는다.",
-      "choices": ["보기1", "보기2", "보기3", "보기4", "보기5"],
+      "question": "문제 본문. 지문이 있으면 발문 다음 줄부터 [지문]을 쓰고 지문을 그대로 적는다. <보기>형이면 ㄱ·ㄴ·ㄷ·ㄹ을 줄바꿈해 모두 적는다.",
+      "choices": ["선지1", "선지2", "선지3", "선지4", "선지5"],
       "answer": 0,
-      "answer_text": "서답·서술형 모범답안(객관식이면 빈 문자열). 지문·본문 문장을 그대로 옮기지 말고 새로 요약해 쓴다.",
+      "answer_text": "기호 선지 문제면 정답 기호(예: ③). 서답·서술형이면 모범답안(지문 문장을 베끼지 말 것).",
       "explanation": "해설"
     }
   ]
-}`;
+}
+- type: 5지선다·기호 선지 = mcq, 빈칸 = cloze, 단답 = short_answer, 직접 서술 = short.
+- answer는 정답 선지의 0부터 세는 번호다(첫 선지가 0). 기호 선지 문제는 answer_text에도 기호를 적는다.
+- 문제는 배분표의 번호 순서대로 정확히 ${count}개 낸다.`;
+  }
+
+  // 문제 생성 요청 한 번. 재출제(top-up)에도 같은 지시문을 쓴다.
+  async function requestQuestions(clipped, images, modeDesc, count, extraNote, plan) {
+    const lang = isEnglishText(clipped) ? "en" : "ko";
+    const items = (Array.isArray(plan) && plan.length) ? plan : buildExamPlan(count, lang, "mix");
+    const systemPrompt = buildSystemPrompt(lang, items, count);
 
     let userContent;
-    const intro = `다음은 학습 파일들에서 본문만 골라낸 자료다. 단원명·목차·쪽수·학습 목표·활동 안내는 이미 걷어 냈지만, 남은 줄 중에 제목처럼 보이는 것이 있으면 무시하라. ${modeDesc} 총 ${count}문제를 출제해 줘.`
-      + (isEnglishMaterial ? "\n\n[중요] 이 자료는 영어 지문이다. 모든 문제의 발문(질문 문장)은 한국어로 쓰고(“What does …?” 같은 영어 발문 금지), 지문은 영어 원문 그대로, 빈칸·어휘 문제의 선지는 영어 어구 5개로 낸다. 해설도 한국어로 쓴다." : "");
+    const intro = `다음은 학습 파일들에서 본문만 골라낸 자료다. 단원명·목차·쪽수·학습 목표·활동 안내는 이미 걷어 냈지만, 남은 줄 중에 제목처럼 보이는 것이 있으면 무시하라. ${modeDesc} 위 배분표의 번호 순서대로 총 ${count}문제를 출제해 줘.`
+      + (lang === "en" ? "\n\n[중요] 이 자료는 영어 지문이다. 발문·해설은 한국어, 지문은 영어 원문 그대로, 어법·어휘·삽입 문제의 선지는 ①~⑤ 기호만 쓴다." : "");
     if (images.length > 0) {
       const legend = images.map((im, i) => `${i + 1}번 이미지 = ${im.name}`).join("\n");
       userContent = [
@@ -646,7 +823,7 @@
     const reply = await callAI([
       { role: "system", content: systemPrompt },
       { role: "user", content: userContent }
-    ], Math.min(8000, 1500 + count * 900), true, (text) => {
+    ], Math.min(8192, 2000 + count * 700), true, (text) => {
       const qs = parseJsonBlock(text);
       if (!Array.isArray(qs) || !qs.length) throw new Error("생성된 문제가 없어요.");
     });
@@ -655,11 +832,11 @@
 
   async function generateQuestionsWithAI(extracted, count, mode) {
     const modeDesc = {
-      mix: "5지선다 객관식(mcq), 빈칸 채우기(cloze), 서답형 단답(short_answer), 서술형(short)을 고르게 섞어서",
-      mcq: "모두 5지선다 객관식(mcq)으로",
-      cloze: "모두 5지선다 빈칸 채우기(cloze)로",
-      short_answer: "모두 단답을 직접 입력하는 서답형(short_answer)으로",
-      short: "모두 핵심 이유나 개념을 직접 서술하는 서술형(short)으로"
+      mix: "실제 시험지처럼 유형을 섞어서",
+      mcq: "모두 5지선다 객관식으로",
+      cloze: "모두 빈칸 추론으로",
+      short_answer: "모두 단답형으로",
+      short: "모두 서술형으로"
     }[mode] || "다양한 유형으로";
 
     const text = extracted.text || "";
@@ -669,20 +846,30 @@
     let clipped = text;
     if (text.length > 18000) clipped = sampleEven(text, PROMPT_TEXT_LIMIT);
 
-    let parsed = await requestQuestions(clipped, images, modeDesc, count, "");
+    const lang = isEnglishText(clipped) || isEnglishText(text) ? "en" : "ko";
+    const plan = buildExamPlan(count, lang, mode);
 
-    // 제목·지엽 문제가 섞여 나오면 버리고, 모자란 만큼 한 번 더 요청한다.
-    const junkCount = parsed.filter(isJunkQuestion).length;
-    parsed = parsed.filter((q) => !isJunkQuestion(q));
-    // 문제가 모자라면(모델이 덜 냈거나 제목·지엽 문제를 버린 경우) 한 번 더 요청해 채운다.
+    let parsed = await requestQuestions(clipped, images, modeDesc, count, "", plan);
+    // 모델이 fmt를 빠뜨리면 배분표의 같은 번호 유형으로 본다.
+    parsed = parsed.map((q, i) => (q.fmt && EXAM_FORMATS[q.fmt] ? q : { ...q, fmt: plan[i] || "" }));
+
+    const reject = (q) => isJunkQuestion(q) || !formatOk(q);
+    const junkCount = parsed.filter(reject).length;
+    parsed = parsed.filter((q) => !reject(q));
+
+    // 문제가 모자라면(모델이 덜 냈거나 형식 위반·제목 문제를 버린 경우) 빠진 유형 위주로 한 번 더 요청한다.
     if (parsed.length < count) {
       const need = count - parsed.length;
+      const missing = Array.from(new Set(plan)).filter((id) => !parsed.some((q) => q.fmt === id));
+      const pool = missing.length ? missing : Array.from(new Set(plan));
+      const retryPlan = Array.from({ length: need }, (_, i) => pool[i % pool.length]);
       const note = junkCount > 0
-        ? `\n\n[다시 출제] 앞서 낸 문제 가운데 제목·지엽적 내용을 묻는 문제, 지문을 가리키기만 하고 지문을 넣지 않은 문제, 모범답안이 지문·본문 문장을 그대로 베낀 서술형 문제가 있어 버렸다. 이번에는 자료의 개념·원리·비교·인과 내용만으로, 위 금지 사항을 한 번 더 확인하여 ${need}문제를 새로 내라. “다음 글에서~”처럼 지문을 가리키는 발문을 쓰면 발문 다음 줄에 [지문]을 쓰고 해당 지문을 그대로 적어야 하고, 서술형 모범답안은 지문 문장을 베끼지 말고 새로 요약해 써야 한다.`
-        : `\n\n[추가 출제] 앞서 낸 문제와 겹치지 않는 새로운 문제를 ${need}문제 더 내라. 위 기준을 그대로 지켜라.`;
+        ? `\n\n[다시 출제] 앞서 낸 문제 중 형식이 어긋난 문제(지문·①~⑤ 표시·(A)(B)·<보기> 누락, 제목·지엽 문제, 지문을 베낀 모범답안)가 있어 버렸다. 이번에는 배분표의 규격을 한 줄도 어기지 말고 ${need}문제를 새로 내라. 지문을 가리키면 [지문]에 실제 지문을 넣고, 어법·어휘·삽입 문제는 지문 안에 ①~⑤를 모두 표시하라.`
+        : `\n\n[추가 출제] 앞서 낸 문제와 겹치지 않는 새 문제를 ${need}문제 더 내라. 위 배분표의 규격을 그대로 지켜라.`;
+      const needList = Array.from(new Set(retryPlan)).map((id) => EXAM_FORMATS[id].label).join(", ");
       try {
-        const more = await requestQuestions(clipped, images, modeDesc, need, note);
-        parsed = parsed.concat(more.filter((q) => !isJunkQuestion(q)));
+        const more = await requestQuestions(clipped, images, modeDesc, need, `${note}\n이번 요청에는 다음 유형이 꼭 들어가야 한다: ${needList}.`, retryPlan);
+        parsed = parsed.concat(more.filter((q) => !reject(q)));
       } catch (_) {}
     }
     const seen = new Set();
@@ -694,6 +881,9 @@
       return true;
     });
     if (!parsed.length) throw new Error("생성된 문제가 없어요. 다시 시도해 주세요.");
+    // 배분표에 있는 유형을 먼저 남기고, 그래도 넘치면 뒤에서 자른다.
+    const planned = new Set(plan);
+    parsed.sort((a, b) => (planned.has(b.fmt) ? 1 : 0) - (planned.has(a.fmt) ? 1 : 0));
     return parsed.slice(0, count);
   }
 
@@ -1029,6 +1219,13 @@
       if (q.type === "cloze" ? body < 20 : body < 80) return true;
     }
     if (CASE_REF_RE.test(t) && passageBodyLength(q) < 30) return true;
+    // 실제 시험지 규격을 어겨 풀 수 없는 문항은 버린다.
+    // (어법·어휘·삽입은 지문 안 ①~⑤ 표시가, 순서는 (A)(B)(C)가, 요약은 (A)(B)가 없으면 풀 수 없다.)
+    if (/어법상|문맥상 낱말/.test(t) && !hasFiveMarks(t)) return true;
+    if (/순서로 가장 적절/.test(t) && !(/\(A\)/.test(t) && /\(B\)/.test(t) && /\(C\)/.test(t))) return true;
+    if (/요약하고자/.test(t) && !(/\(A\)/.test(t) && /\(B\)/.test(t))) return true;
+    // 지문을 (생략)으로 줄여 스스로 풀 수 없게 만든 문제는 버린다.
+    if (/\(\s*생략\s*\)|\(\s*중략\s*\)|…\s*\.\.\./.test(t)) return true;
     // 빈칸이 수식어(“밀접하게”)를 뚫은 빈칸 문제는 버린다.
     if (q.type === "cloze" && /(?:_{2,}|\[\s*\?\s*\]|\(\s*\?\s*\))\s*(?:하게|히|이|로|스럽게|적으로)/.test(t)) return true;
     return false;
@@ -1190,7 +1387,7 @@
     } catch (err) {
       setFormError(err.message || "문제를 만들지 못했어요.");
     } finally {
-      btn.disabled = false; btn.textContent = "✨ AI로 시험문제 만들기";
+      btn.disabled = false; btn.textContent = "✨ 실제 시험지처럼 문제 만들기";
     }
   });
 
@@ -1219,9 +1416,30 @@
     return ({ cloze: "빈칸 채우기", short_answer: "서답형", short: "서술형", mcq: "객관식" })[t] || "객관식";
   }
 
+  // 실제 시험지에서 보는 유형 이름을 배지에 붙인다.
+  function examLabel(q) {
+    const t = String(q && q.question || "");
+    if (/요약하고자|요약문/.test(t)) return "요약문 완성";
+    if (/어법상/.test(t)) return q.type === "short" || q.type === "short_answer" ? "어법 고쳐쓰기" : "어법";
+    if (/낱말의 쓰임|문맥상/.test(t)) return "어휘";
+    if (/순서로 가장 적절/.test(t)) return "글의 순서";
+    if (/들어가기에 가장 적절/.test(t)) return "문장 삽입";
+    if (/함축적 의미|의미하는 바로/.test(t)) return "함축 의미";
+    if (/일치하지 않는|일치하는 것은/.test(t)) return "내용 일치";
+    if (/주제로|요지로|제목으로/.test(t)) return "주제·요지";
+    if (/빈칸/.test(t)) return "빈칸 추론";
+    if (/비판으로 가장 적절/.test(t)) return "입장 비판";
+    if (/\(가\)/.test(t) && /\(나\)/.test(t)) return "관점 비교";
+    if (/<보기>/.test(t)) return "보기 조합";
+    if (/다음 사례|사례에 대한 설명/.test(t)) return "사례 적용";
+    if (/해당하는 개념을 쓰|개념을 쓰시오/.test(t)) return "개념 쓰기";
+    return typeLabel(q && q.type);
+  }
+
   // 발문과 [지문]을 나눠, 지문은 읽기 좋은 상자로 보여 준다.
   // 지문 뒤에 이어 붙은 <보기>·ㄱ/ㄴ/ㄷ/ㄹ 진술은 상자 밖으로 다시 빼낸다.
-  const BELOW_PASSAGE_RE = /^\s*(?:<\s*보기\s*>|[ㄱㄴㄷㄹ]\s*[.:：)]|[ㄱㄴㄷㄹ]\s|①)/;
+  // 지문 속 ①~⑤ 위치·밑줄 표시는 지문의 일부이므로 상자 안에 그대로 둔다.
+  const BELOW_PASSAGE_RE = /^\s*(?:<\s*보기\s*>|[ㄱㄴㄷㄹ]\s*[.:：)]|[ㄱㄴㄷㄹ]\s)/;
   function renderQuestionText(text) {
     const raw = String(text || "");
     const m = raw.match(PASSAGE_TAG_RE);
@@ -1237,7 +1455,12 @@
     }
     const head = raw.slice(0, m.index).trim();
     const lines = raw.slice(m.index + m[0].length).split(/\n/);
-    const cut = lines.findIndex((l) => BELOW_PASSAGE_RE.test(l));
+    let cut = lines.findIndex((l) => BELOW_PASSAGE_RE.test(l));
+    // 선택지가 ①~⑤로 시작하는 줄에 줄줄이 붙어 있으면 지문 상자에 말려 넣지 않고 밖으로 뺀다.
+    if (cut < 0) {
+      const idxs = lines.map((l, i) => (/^\s*[①-⑤]\s*\S/.test(l) ? i : -1)).filter((i) => i >= 0);
+      if (idxs.length >= 4) cut = idxs[0];
+    }
     const body = (cut >= 0 ? lines.slice(0, cut) : lines).join("\n").trim();
     const below = cut >= 0 ? lines.slice(cut).join("\n").trim() : "";
     $("qText").textContent = head;
@@ -1260,7 +1483,7 @@
     const total = activeQueue.length, item = activeQueue[curPos], q = item.q;
     $("quizCounter").textContent = `${curPos + 1} / ${total}`;
     $("progressBar").style.width = `${Math.round((curPos / total) * 100)}%`;
-    $("qTypeBadge").textContent = typeLabel(q.type);
+    $("qTypeBadge").textContent = examLabel(q);
     renderQuestionText(q.question);
     $("explainBox").classList.add("hidden"); $("nextBtn").classList.add("hidden");
     $("nextBtn").textContent = curPos + 1 === total ? "결과 보기 →" : "다음 문제 →";
@@ -1269,7 +1492,11 @@
       $("choicesBox").innerHTML = `<textarea id="shortInput" placeholder="${ph}"></textarea><button type="button" class="btn btn-primary" id="shortSubmitBtn" style="margin-top:6px;" onclick="submitShort()">🤖 AI 채점하기</button>`;
       return;
     }
-    $("choicesBox").innerHTML = q.choices.map((c, idx) => `<button type="button" class="choice-btn" onclick="pickChoice(${idx})"><span class="choice-num">${idx + 1}</span><span>${escapeHtml(c)}</span></button>`).join("");
+    $("choicesBox").innerHTML = q.choices.map((c, idx) => {
+      // 기호만 있는 선지(어법·어휘·삽입)는 ①~⑤를 그대로 크게 보여 준다.
+      const sym = /^[①-⑤]$/.test(String(c).trim()) ? String(c).trim() : "";
+      return `<button type="button" class="choice-btn" onclick="pickChoice(${idx})"><span class="choice-num">${sym || idx + 1}</span>${sym ? "" : `<span>${escapeHtml(c)}</span>`}</button>`;
+    }).join("");
   }
 
   window.pickChoice = (idx) => {
@@ -1300,7 +1527,7 @@
 
     try {
       const gradeReply = await callAI([
-        { role: "system", content: "너는 공정한 시험 채점자다. 학생의 답안이 모범 답안의 핵심 의미를 정확히 맞혔으면 correct: true, 핵심이 틀렸거나 빠졌으면 correct: false로 채점하고 1~2문장 피드백을 JSON으로만 답하라: {\"correct\": true/false, \"feedback\": \"...\"}" },
+        { role: "system", content: "너는 한국 고등학교 시험 채점자다. 모범 답안의 핵심 의미를 정확히 맞혔으면 correct: true, 핵심이 틀렸거나 빠졌으면 correct: false로 채점하고 1~2문장 피드백을 JSON으로만 답하라: {\"correct\": true/false, \"feedback\": \"...\"}. 영어 답안(조건 영작·어법 고쳐쓰기)은 철자·어법·어형까지 엄격히 보고, 고쳐쓰기는 기호와 고친 형태가 모두 맞아야 true다. 모범 답안과 표현이 달라도 의미·형태가 맞으면 인정하고, 틀렸을 때는 고칠 점을 짚어 준다." },
         { role: "user", content: `문제: ${q.question}\n모범 답안: ${q.answer_text}\n학생 답안: ${userAns}` }
       ], 1000);
       const parsed = parseJsonBlock(gradeReply);
