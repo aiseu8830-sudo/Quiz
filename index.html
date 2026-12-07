@@ -672,7 +672,8 @@
     en_summary: {
       label: "요약문 (A)(B)",
       spec: '발문 "다음 글의 내용을 한 문장으로 요약하고자 한다. 빈칸 (A)와 (B)에 들어갈 말로 가장 적절한 것은?" 지문 6~9문장을 제시하고, 요약문은 영어 한 문장으로 쓰며 (A) ____와 (B) ____를 넣는다. 선지 5개도 영어로 "(A) … (B) …" 짝을 만들고, 정답 어구는 지문에 그대로 있는 말이 아니라 바꿔 쓴 표현으로 한다(우리말 선지 금지).',
-      check: (q) => /\(A\)/.test(q.question) && /\(B\)/.test(q.question) && q.choices.length >= 4,
+      // 발문에 (A)(B)가 언급되는 것만으로 통과하지 않도록, 요약문 자체의 빈칸 두 개를 확인한다.
+      check: (q) => /\(A\)/.test(q.question) && /\(B\)/.test(q.question) && blankCount(q.question) >= 2 && q.choices.length >= 4,
     },
     en_writing: {
       label: "서술형(조건 영작·어법 고쳐쓰기)",
