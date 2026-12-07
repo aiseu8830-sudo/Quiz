@@ -74,8 +74,28 @@
   }
   .upload-zone:hover, .upload-zone.has-file { border-color: var(--accent); background: var(--accent-soft); }
   .upload-zone input[type="file"] { display: none; }
+  .upload-zone.dragging { border-color: var(--accent); background: var(--accent-soft); }
   .upload-main { font-weight: 700; font-size: 15px; }
   .upload-sub { font-size: 12px; color: var(--muted); }
+  .file-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+  .file-item {
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2);
+  }
+  .file-item-name {
+    flex: 1; min-width: 0; font-size: 13px; font-weight: 600;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .file-item-size {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px; color: var(--muted); white-space: nowrap;
+  }
+  .file-remove {
+    flex-shrink: 0; width: 26px; height: 26px; border-radius: 999px;
+    border: none; background: var(--surface); color: var(--muted);
+    font-size: 16px; line-height: 1; cursor: pointer;
+  }
+  .file-remove:hover { background: var(--bad-soft); color: var(--bad); }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
   .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
   .field label { font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -150,10 +170,11 @@
     <div class="card">
       <h2 class="section-title">📂 파일 올려서 시험문제 만들기</h2>
       <label class="upload-zone" id="uploadZone">
-        <input type="file" id="fileInput" accept=".txt,.md,.pdf,.docx,.hwpx,.csv,.tsv">
+        <input type="file" id="fileInput" multiple accept=".txt,.md,.pdf,.docx,.hwpx,.csv,.tsv">
         <div class="upload-main" id="fileLabel">여기를 눌러 공부 파일 선택</div>
-        <div class="upload-sub">HWPX · PDF · DOCX · TXT · MD · CSV (용량 제한 없음)</div>
+        <div class="upload-sub">여러 개 한 번에 선택 · 끌어다 놓기 가능 (PDF · DOCX · HWPX · TXT · MD · CSV)</div>
       </label>
+      <div id="fileList" class="file-list"></div>
 
       <div class="row">
         <div class="field">
@@ -252,6 +273,8 @@
     "openrouter/free",
   ];
   const STORAGE_KEY = "study_quiz_decks_v2";
+  const MAX_IMAGES_TOTAL = 8;      // 여러 파일을 합쳐 AI에 보낼 스캔 이미지 최대 장수
+  const PROMPT_TEXT_LIMIT = 16000; // 파일들을 합친 텍스트가 넘지 않을 글자 수 (14,000~18,000 사이)
 
   if (window.pdfjsLib) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
@@ -267,7 +290,7 @@
   function saveDecks(d) { localStorage.setItem(STORAGE_KEY, JSON.stringify(d)); }
 
   let decks = loadDecks();
-  let selectedFile = null;
+  let selectedFiles = [];
   let confirmDeleteId = null;
   let activeDeck = null;
   let activeQueue = [];
@@ -312,13 +335,13 @@
     }).join("");
   }
 
-  async function extractText(file, onProgress) {
+  async function extractFileText(file, onProgress) {
     const ext = (file.name.split(".").pop() || "").toLowerCase();
     if (onProgress) onProgress("📂 파일 불러오는 중...");
     const buf = await file.arrayBuffer();
     if (["txt", "md", "csv", "tsv", "log"].includes(ext)) {
-      try { return { text: new TextDecoder("utf-8", { fatal: true }).decode(buf), images: [] }; }
-      catch (_) { return { text: new TextDecoder("euc-kr").decode(buf), images: [] }; }
+      try { return { text: new TextDecoder("utf-8", { fatal: true }).decode(buf), images: [], scanned: null }; }
+      catch (_) { return { text: new TextDecoder("euc-kr").decode(buf), images: [], scanned: null }; }
     }
     if (ext === "pdf") {
       if (!window.pdfjsLib) throw new Error("PDF 리더 로딩 중이에요. 잠시 후 다시 눌러 주세요.");
@@ -339,25 +362,12 @@
         if (line) out.push(line);
       }
       const joined = out.join("\n").trim();
-      if (joined.length >= 40) return { text: joined, images: [] };
-
-      // Scanned / image-only PDF fallback: sample up to 5 pages evenly across the whole PDF
-      const imgs = [];
-      const maxImgs = Math.min(totalPages, 5);
-      const step = maxImgs > 1 ? (totalPages - 1) / (maxImgs - 1) : 0;
-      const samplePages = Array.from({ length: maxImgs }, (_, i) => Math.round(1 + i * step));
-      for (let idx = 0; idx < samplePages.length; idx++) {
-        const p = samplePages[idx];
-        if (onProgress) onProgress(`🖼️ 스캔 페이지 변환 중... (${idx + 1}/${samplePages.length})`);
-        const page = await pdf.getPage(p);
-        const vp = page.getViewport({ scale: 1.1 });
-        const canvas = document.createElement("canvas");
-        canvas.width = vp.width;
-        canvas.height = vp.height;
-        await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
-        imgs.push(canvas.toDataURL("image/jpeg", 0.65));
+      if (joined.length >= 40) {
+        try { await pdf.destroy(); } catch (_) {}
+        return { text: joined, images: [], scanned: null };
       }
-      return { text: joined, images: imgs };
+      // 스캔본(이미지) PDF: 페이지 변환은 파일을 다 읽은 뒤 전체 장수 한도에 맞춰 나눠서 한다.
+      return { text: "", images: [], scanned: { pdf, totalPages } };
     }
     if (ext === "docx") {
       const zip = await JSZip.loadAsync(buf);
@@ -371,7 +381,8 @@
           const ts = Array.from(p.getElementsByTagName("*")).filter((el) => el.localName === "t");
           return ts.map((t) => t.textContent).join("").trim();
         }).filter(Boolean).join("\n"),
-        images: []
+        images: [],
+        scanned: null
       };
     }
     if (ext === "hwpx") {
@@ -388,7 +399,7 @@
           if (t) out.push(t);
         });
       }
-      return { text: out.join("\n"), images: [] };
+      return { text: out.join("\n"), images: [], scanned: null };
     }
     throw new Error("지원하지 않는 형식이에요. (HWPX, PDF, DOCX, TXT, MD, CSV 지원)");
   }
@@ -529,17 +540,10 @@
 
     const text = extracted.text || "";
     const images = extracted.images || [];
+    // 여러 파일에서 고르게 뽑아 합친 텍스트는 이미 한도 안에 들어와 있다(아래 buildPromptText).
+    // 아주 긴 글을 혼자 붙여넣은 경우만 여기서 한 번 더 고르게 줄인다.
     let clipped = text;
-    if (text.length > 14000) {
-      const chunks = 6;
-      const chunkLen = Math.floor(14000 / chunks);
-      const parts = [];
-      for (let i = 0; i < chunks; i++) {
-        const pos = Math.floor((text.length - chunkLen) * (i / (chunks - 1)));
-        parts.push(text.slice(pos, pos + chunkLen));
-      }
-      clipped = parts.join("\n...\n");
-    }
+    if (text.length > 18000) clipped = sampleEven(text, PROMPT_TEXT_LIMIT);
     const systemPrompt = `너는 한국 고등학교·대학교 시험 출제 전문 교사다.
 사용자가 올린 학습 자료를 읽고, **실제 시험에 출제될 만한 핵심 개념·원리·원인/결과·비교·응용 문제**만 정확히 ${count}문제 출제하라.
 절대 지켜야 할 규칙:
@@ -551,7 +555,8 @@
 3. 객관식(mcq)과 빈칸(cloze)은 반드시 **5개의 보기(choices)**가 모두 그럴듯해야 하며 정답 인덱스(answer: 0~4)가 정확해야 한다.
 4. 서답형(short_answer)과 서술형(short)은 choices를 빈 배열([])로 두고 answer_text에 모범 답안을 명확히 적어라.
 5. 모든 문제에는 학생이 이해하기 쉬운 해설(explanation)을 넣어라.
-6. 반드시 아래 JSON 객체 형식으로만 응답하라(다른 설명 금지, 문자열 안 큰따옴표는 작은따옴표로 쓸 것).
+6. 자료가 `=== [파일명] ===` 구분선으로 여러 파일로 나뉘어 있으면, **한 파일에만 치우치지 말고 모든 파일의 범위에서 고르게** 출제하라.
+7. 반드시 아래 JSON 객체 형식으로만 응답하라(다른 설명 금지, 문자열 안 큰따옴표는 작은따옴표로 쓸 것).
 {
   "questions": [
     {
@@ -567,12 +572,16 @@
 
     let userContent;
     if (images.length > 0) {
+      const legend = images.map((im, i) => `${i + 1}번 이미지 = ${im.name}`).join("\n");
       userContent = [
-        { type: "text", text: `다음 스캔된 PDF 학습 자료 이미지를 읽고 ${modeDesc} 총 ${count}문제를 출제해 줘.\n${clipped}` },
-        ...images.map((url) => ({ type: "image_url", image_url: { url } }))
+        {
+          type: "text",
+          text: `다음은 학습 파일들에서 고르게 뽑은 스캔 이미지와 텍스트다. 특정 파일에 치우치지 말고 모든 파일의 범위가 골고루 반영되게, ${modeDesc} 총 ${count}문제를 출제해 줘.\n\n[이미지 순서]\n${legend}\n\n[텍스트 자료]\n${clipped}`
+        },
+        ...images.map((im) => ({ type: "image_url", image_url: { url: im.url } }))
       ];
     } else {
-      userContent = `다음 자료에서 ${modeDesc} 총 ${count}문제를 출제해 줘.\n\n---\n${clipped}`;
+      userContent = `다음 자료는 여러 파일을 파일명 구분선으로 합친 것이다. 한 파일에만 치우치지 말고 모든 파일의 범위가 골고루 반영되게, ${modeDesc} 총 ${count}문제를 출제해 줘.\n\n---\n${clipped}`;
     }
 
     const reply = await callAI([
@@ -587,43 +596,261 @@
     return parsed;
   }
 
-  $("fileInput").addEventListener("change", (e) => {
-    const f = e.target.files[0];
-    selectedFile = f || null;
-    if (f) {
-      $("fileLabel").textContent = `📄 ${f.name} (${Math.ceil(f.size / 1024)}KB)`;
-      $("uploadZone").classList.add("has-file");
-      if (!$("deckTitle").value.trim()) $("deckTitle").value = f.name.replace(/\.[^.]+$/, "");
-    } else {
-      $("fileLabel").textContent = "여기를 눌러 공부 파일 선택";
-      $("uploadZone").classList.remove("has-file");
+  function setFormError(msg) {
+    const box = $("formError");
+    if (!msg) { box.classList.add("hidden"); box.textContent = ""; }
+    else { box.textContent = msg; box.classList.remove("hidden"); }
+  }
+
+  const SUPPORTED_EXTS = ["txt", "md", "csv", "tsv", "log", "pdf", "docx", "hwpx"];
+  const fileExt = (name) => (String(name).split(".").pop() || "").toLowerCase();
+  const fmtSize = (bytes) => bytes >= 1024 * 1024
+    ? `${(bytes / (1024 * 1024)).toFixed(1)}MB`
+    : `${Math.max(1, Math.round(bytes / 1024))}KB`;
+
+  function renderFileList() {
+    const box = $("fileList"), zone = $("uploadZone"), label = $("fileLabel");
+    if (!selectedFiles.length) {
+      box.innerHTML = "";
+      zone.classList.remove("has-file");
+      label.textContent = "여기를 눌러 공부 파일 선택";
+      return;
     }
+    zone.classList.add("has-file");
+    const total = selectedFiles.reduce((acc, f) => acc + f.size, 0);
+    label.textContent = `📄 파일 ${selectedFiles.length}개 선택됨 (${fmtSize(total)})`;
+    box.innerHTML = selectedFiles.map((f, i) => `
+      <div class="file-item">
+        <div class="file-item-name">${escapeHtml(f.name)}</div>
+        <div class="file-item-size">${fmtSize(f.size)}</div>
+        <button type="button" class="file-remove" aria-label="이 파일 빼기" title="이 파일 빼기" onclick="removeSelectedFile(${i})">×</button>
+      </div>
+    `).join("");
+  }
+
+  function addFiles(list) {
+    let skipped = 0;
+    let added = 0;
+    for (const f of Array.from(list || [])) {
+      if (!SUPPORTED_EXTS.includes(fileExt(f.name))) { skipped++; continue; }
+      if (selectedFiles.some((s) => s.name === f.name && s.size === f.size)) continue;
+      selectedFiles.push(f);
+      added++;
+    }
+    renderFileList();
+    if (added && !$("deckTitle").value.trim()) {
+      const firstBase = selectedFiles[0].name.replace(/\.[^.]+$/, "");
+      $("deckTitle").value = selectedFiles.length > 1 ? `${firstBase} 외 ${selectedFiles.length - 1}개` : firstBase;
+    }
+    if (skipped) setFormError(`지원하지 않는 형식 ${skipped}개는 뺐어요. (PDF · DOCX · HWPX · TXT · MD · CSV만 돼요)`);
+    else if (!added && list && list.length) setFormError("이미 올린 파일이라 추가하지 않았어요.");
+    else setFormError("");
+  }
+
+  window.removeSelectedFile = (index) => {
+    selectedFiles.splice(index, 1);
+    renderFileList();
+  };
+
+  $("fileInput").addEventListener("change", (e) => {
+    addFiles(e.target.files);
+    e.target.value = "";
   });
+
+  const uploadZone = $("uploadZone");
+  ["dragenter", "dragover"].forEach((ev) => uploadZone.addEventListener(ev, (e) => {
+    e.preventDefault(); e.stopPropagation();
+    uploadZone.classList.add("dragging");
+  }));
+  uploadZone.addEventListener("dragleave", (e) => {
+    e.preventDefault();
+    if (e.relatedTarget && uploadZone.contains(e.relatedTarget)) return;
+    uploadZone.classList.remove("dragging");
+  });
+  uploadZone.addEventListener("drop", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    uploadZone.classList.remove("dragging");
+    addFiles(e.dataTransfer && e.dataTransfer.files);
+  });
+  // 화면 다른 곳에 파일을 떨어뜨렸을 때 브라우저가 그 파일을 열어 버리지 않게 한다.
+  ["dragover", "drop"].forEach((ev) => window.addEventListener(ev, (e) => e.preventDefault()));
+
+  // 파일마다 글자 수를 고르게 나눈다. 짧은 파일은 있는 만큼만 쓰고, 남는 몫은 긴 파일에 다시 나눠 준다.
+  function allocateQuotas(lengths, limit) {
+    const n = lengths.length;
+    const quotas = new Array(n).fill(0);
+    const done = new Array(n).fill(false);
+    let remaining = limit;
+    let active = n;
+    while (active > 0) {
+      const share = Math.floor(remaining / active);
+      let progress = false;
+      for (let i = 0; i < n; i++) {
+        if (done[i]) continue;
+        if (lengths[i] <= share) {
+          quotas[i] = lengths[i];
+          done[i] = true;
+          remaining -= lengths[i];
+          active--;
+          progress = true;
+        }
+      }
+      if (!progress) {
+        for (let i = 0; i < n; i++) if (!done[i]) quotas[i] = share;
+        break;
+      }
+    }
+    return quotas;
+  }
+
+  // 한 파일 안에서도 앞·중간·뒤를 고르게 떠서, 늘 앞부분만 잘려 나가지 않게 한다.
+  function sampleEven(text, quota) {
+    const t = String(text || "");
+    if (quota <= 0) return "";
+    if (t.length <= quota) return t;
+    const chunks = Math.max(2, Math.min(6, Math.floor(quota / 500)));
+    const chunkLen = Math.floor(quota / chunks);
+    const parts = [];
+    for (let i = 0; i < chunks; i++) {
+      const pos = Math.floor((t.length - chunkLen) * (i / (chunks - 1)));
+      parts.push(t.slice(Math.max(0, pos), pos + chunkLen).trim());
+    }
+    return parts.join("\n...\n");
+  }
+
+  function buildPromptText(sections) {
+    const usable = sections
+      .map((s) => ({ name: s.name || "자료", text: String(s.text || "").trim() }))
+      .filter((s) => s.text.length >= 20);
+    if (!usable.length) return "";
+    const headerChars = usable.reduce((acc, s) => acc + s.name.length + 12, 0);
+    const limit = Math.max(1500, PROMPT_TEXT_LIMIT - headerChars);
+    const quotas = allocateQuotas(usable.map((s) => s.text.length), limit);
+    return usable
+      .map((s, i) => `=== [${s.name}] ===\n${sampleEven(s.text, quotas[i])}`)
+      .join("\n\n");
+  }
+
+  // 스캔본 PDF 여러 개에 이미지 장수를 고르게 나눈다.
+  function distributeImageBudget(pageCounts, total) {
+    const budgets = new Array(pageCounts.length).fill(0);
+    let left = total;
+    while (left > 0) {
+      const open = [];
+      for (let i = 0; i < pageCounts.length; i++) if (budgets[i] < pageCounts[i]) open.push(i);
+      if (!open.length) break;
+      const per = Math.max(1, Math.floor(left / open.length));
+      let moved = 0;
+      for (const i of open) {
+        if (left <= 0) break;
+        const add = Math.min(per, pageCounts[i] - budgets[i], left);
+        budgets[i] += add;
+        left -= add;
+        moved += add;
+      }
+      if (!moved) break;
+    }
+    return budgets;
+  }
+
+  async function renderScanImages(scanned, budget, onProgress) {
+    const { pdf, totalPages } = scanned;
+    const imgs = [];
+    const maxImgs = Math.max(1, Math.min(budget, totalPages));
+    const step = maxImgs > 1 ? (totalPages - 1) / (maxImgs - 1) : 0;
+    const pages = Array.from({ length: maxImgs }, (_, i) => Math.round(1 + i * step));
+    try {
+      for (let idx = 0; idx < pages.length; idx++) {
+        if (onProgress) onProgress(`🖼️ 스캔 페이지 변환 중... (${idx + 1}/${pages.length})`);
+        const page = await pdf.getPage(pages[idx]);
+        const vp = page.getViewport({ scale: 1.1 });
+        const canvas = document.createElement("canvas");
+        canvas.width = vp.width;
+        canvas.height = vp.height;
+        await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+        imgs.push(canvas.toDataURL("image/jpeg", 0.65));
+      }
+    } finally {
+      try { await pdf.destroy(); } catch (_) {}
+    }
+    return imgs;
+  }
 
   $("togglePasteBtn").addEventListener("click", () => $("pasteWrap").classList.toggle("hidden"));
 
   $("generateBtn").addEventListener("click", async () => {
-    $("formError").classList.add("hidden");
+    setFormError("");
     const paste = $("pasteText").value.trim();
-    if (!selectedFile && !paste) {
-      $("formError").textContent = "공부할 파일을 선택하거나 내용을 붙여넣어 주세요!";
-      $("formError").classList.remove("hidden");
+    if (!selectedFiles.length && !paste) {
+      setFormError("공부할 파일을 선택하거나 내용을 붙여넣어 주세요!");
       return;
     }
     const btn = $("generateBtn");
     btn.disabled = true; btn.textContent = "🤖 준비 중...";
     try {
-      const extracted = selectedFile ? await extractText(selectedFile, (msg) => { btn.textContent = msg; }) : { text: paste, images: [] };
-      if ((extracted.text || "").trim().length < 20 && !(extracted.images || []).length) {
-        throw new Error("내용이 너무 짧아요. 최소 몇 문장 이상 올려 주세요!");
+      // 1) 고른 파일을 순서대로 하나씩 읽는다.
+      const parsed = [];
+      for (let i = 0; i < selectedFiles.length; i++) {
+        const f = selectedFiles[i];
+        const tag = `[${i + 1}/${selectedFiles.length}]`;
+        btn.textContent = `${tag} ${f.name} 읽는 중...`;
+        let r;
+        try {
+          r = await extractFileText(f, (msg) => { btn.textContent = `${tag} ${f.name} ${msg}`; });
+        } catch (err) {
+          throw new Error(`${f.name} 파일을 읽지 못했어요 (${err.message || err})`);
+        }
+        parsed.push({ name: f.name, text: r.text || "", images: [], scanned: r.scanned || null });
       }
-      btn.textContent = (extracted.images || []).length ? "🖼️ AI가 스캔 이미지 읽고 출제 중..." : "⚡ AI가 시험문제 출제 중...";
-      const questions = await generateQuestionsWithAI(extracted, Number($("quizCount").value), $("quizMode").value);
-      const title = $("deckTitle").value.trim() || (selectedFile ? selectedFile.name.replace(/\.[^.]+$/, "") : extracted.text.trim().split(/\r?\n/)[0].slice(0, 24));
+
+      // 2) 스캔본 PDF는 이미지로: 여러 파일에 장수를 고르게 나눠 전체 한도 안에서 보낸다.
+      const scanned = parsed.filter((p) => p.scanned);
+      if (scanned.length) {
+        const budgets = distributeImageBudget(scanned.map((p) => p.scanned.totalPages), MAX_IMAGES_TOTAL);
+        for (let i = 0; i < scanned.length; i++) {
+          if (budgets[i] <= 0) {
+            try { await scanned[i].scanned.pdf.destroy(); } catch (_) {}
+            continue;
+          }
+          const tag = `[${parsed.indexOf(scanned[i]) + 1}/${parsed.length}]`;
+          scanned[i].images = await renderScanImages(scanned[i].scanned, budgets[i], (msg) => {
+            btn.textContent = `${tag} ${scanned[i].name} ${msg}`;
+          });
+        }
+      }
+
+      // 3) 읽은 글을 파일명 구분선으로 합치고, 넘치면 모든 파일에서 고르게 떠 낸다.
+      const sections = parsed.map((p) => ({ name: p.name, text: p.text }));
+      if (paste) sections.push({ name: "직접 입력", text: paste });
+      const allImages = [];
+      parsed.forEach((p) => p.images.forEach((url) => allImages.push({ url, name: p.name })));
+      const promptText = buildPromptText(sections);
+      if (promptText.trim().length < 20 && !allImages.length) {
+        throw new Error("읽을 수 있는 내용이 없어요. 글자가 들어 있는 파일을 올려 주세요!");
+      }
+
+      btn.textContent = allImages.length ? "🖼️ AI가 스캔 이미지 읽고 출제 중..." : "⚡ AI가 시험문제 출제 중...";
+      const questions = await generateQuestionsWithAI(
+        { text: promptText, images: allImages },
+        Number($("quizCount").value),
+        $("quizMode").value
+      );
+
+      const firstBase = selectedFiles.length ? selectedFiles[0].name.replace(/\.[^.]+$/, "") : "";
+      let title = $("deckTitle").value.trim();
+      if (!title) {
+        if (selectedFiles.length > 1) title = `${firstBase} 외 ${selectedFiles.length - 1}개`;
+        else if (selectedFiles.length === 1) title = firstBase;
+        else title = paste.split(/\r?\n/)[0].slice(0, 24) || "새 학습 문제집";
+      }
+      const sourceName = !selectedFiles.length
+        ? "직접 입력"
+        : (selectedFiles.length === 1 ? selectedFiles[0].name : `${selectedFiles[0].name} 외 ${selectedFiles.length - 1}개`);
+
       const newDeck = {
         id: Date.now(),
         title,
-        source_name: selectedFile ? selectedFile.name : "직접 입력",
+        source_name: sourceName,
         last_score: null,
         last_total: null,
         wrong_indices: [],
@@ -631,13 +858,15 @@
       };
       decks.unshift(newDeck);
       saveDecks(decks);
-      selectedFile = null; $("fileInput").value = ""; $("fileLabel").textContent = "여기를 눌러 공부 파일 선택";
-      $("uploadZone").classList.remove("has-file"); $("deckTitle").value = ""; $("pasteText").value = "";
+      selectedFiles = [];
+      $("fileInput").value = "";
+      renderFileList();
+      $("deckTitle").value = "";
+      $("pasteText").value = "";
       renderHome();
       startQuiz(newDeck.id, false);
     } catch (err) {
-      $("formError").textContent = err.message || "문제를 만들지 못했어요.";
-      $("formError").classList.remove("hidden");
+      setFormError(err.message || "문제를 만들지 못했어요.");
     } finally {
       btn.disabled = false; btn.textContent = "✨ AI로 시험문제 만들기";
     }
@@ -759,6 +988,7 @@
   $("quitQuizBtn").addEventListener("click", goHome);
   $("backHomeBtn").addEventListener("click", goHome);
 
+  renderFileList();
   renderHome();
 </script>
 </body>
