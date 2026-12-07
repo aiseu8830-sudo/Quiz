@@ -970,7 +970,9 @@
 
   const EMPTY_CHOICE_RE = /^(?:해당\s*없[음다]|기타|없음|정답\s*없음|모름)$/;
   // 지문을 가리키는 발문(‘다음 글’·‘위 글’·‘본문’)과, 지문을 표시하는 말([지문]).
+  // 글·지문을 가리키는 말은 지문이 길어야 하고, 사례·상황은 짧아도 된다.
   const PASSAGE_REF_RE = /(?:(?:다음|위|앞|아래)\s*(?:글|지문|문단|본문)|본문\s*(?:에서|에|의|을|내용)|지문\s*(?:에서|에|의|을|내용))/;
+  const CASE_REF_RE = /(?:(?:다음|위|앞|아래)\s*(?:사례|상황|자료|그림|표))/;
   const PASSAGE_TAG_RE = /\[\s*지문\s*\]|<\s*지문\s*>/;
   // 발문이 지문을 가리킬 때, 문제 안에 실제로 들어 있는 지문의 길이(글자).
   function passageBodyLength(q) {
@@ -996,6 +998,7 @@
       const body = passageBodyLength(q);
       if (q.type === "cloze" ? body < 20 : body < 80) return true;
     }
+    if (CASE_REF_RE.test(t) && passageBodyLength(q) < 30) return true;
     // 빈칸이 수식어(“밀접하게”)를 뚫은 빈칸 문제는 버린다.
     if (q.type === "cloze" && /(?:_{2,}|\[\s*\?\s*\]|\(\s*\?\s*\))\s*(?:하게|히|이|로|스럽게|적으로)/.test(t)) return true;
     return false;
