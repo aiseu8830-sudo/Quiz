@@ -140,6 +140,14 @@
   .progress-bar { height: 100%; background: var(--accent); transition: width 0.25s ease; }
   .q-type { display: inline-block; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); margin-bottom: 10px; }
   .q-text { font-size: 17px; font-weight: 700; white-space: pre-line; margin: 0 0 16px; word-break: keep-all; }
+  .q-passage {
+    font-size: 15px; font-weight: 500; line-height: 1.75; white-space: pre-line; word-break: keep-all;
+    padding: 14px 15px; margin: 0 0 16px; border-radius: 12px;
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--ink);
+  }
+  .q-passage .passage-label {
+    display: block; font-size: 11px; font-weight: 800; letter-spacing: .08em; color: var(--muted); margin-bottom: 8px;
+  }
   .choices { display: flex; flex-direction: column; gap: 10px; }
   .choice-btn {
     width: 100%; text-align: left; padding: 13px 14px; border-radius: 12px;
@@ -232,6 +240,7 @@
     <div id="quizBody">
       <span class="q-type" id="qTypeBadge">객관식</span>
       <p class="q-text" id="qText"></p>
+      <div class="q-passage hidden" id="qPassage"></div>
       <div class="choices" id="choicesBox"></div>
       <div class="explain-box hidden" id="explainBox"></div>
       <button type="button" class="btn btn-primary hidden" id="nextBtn">다음 문제 →</button>
@@ -502,6 +511,9 @@
       if (!raw || typeof raw !== "object") continue;
       let question = formatQuestionText(String(raw.question || raw.q || raw.text || "").trim());
       if (!question) continue;
+      // 모델이 지문을 question 밖(passage)에 따로 내놓으면 문제 본문에 [지문]으로 붙인다.
+      const passageField = String(raw.passage || raw.passage_text || raw.passageText || raw.text_passage || "").trim();
+      if (passageField && !PASSAGE_TAG_RE.test(question)) question = `${question}\n[지문] ${passageField}`;
       const choicesRaw = raw.choices || raw.options || raw.answers || [];
       let choices = (Array.isArray(choicesRaw) ? choicesRaw : [])
         .map((c) => String(c == null ? "" : c).replace(/^\s*[①-⑳]\s*/, "").trim())
@@ -569,6 +581,7 @@
 - 객관식·빈칸(cloze)은 예외 없이 선지 5개를 채운다(선지 없이 빈칸만 내지 마라). 빈칸은 관사·전치사·대명사·be동사가 아니라 핵심 내용어만 뚫는다.
 - <보기>형은 ㄱ·ㄴ·ㄷ·ㄹ 진술을 문제 본문에 모두 적고, 선지는 ① ㄱ ② ㄴ ③ ㄱ, ㄷ ④ ㄴ, ㄷ ⑤ ㄱ, ㄴ, ㄷ 같은 조합으로 낸다.
 - 지문 문장을 그대로 옮긴 선지는 피하고 바꿔 쓰기(paraphrase)로 낸다. 내용 불일치 문제의 오답 선지는 지문에 없는 내용으로 만든다.
+- 내용 일치/불일치·주제·요지·빈칸 문제도 지문을 가리키는 발문이면, 그 영어 지문을 question 안에 `[지문]`으로 옮겨 적는다(영어 원문 그대로, 번역하지 않는다). 발문만 있고 지문이 없는 문제는 내지 않는다.
 - 영한 단어 목록의 표현은 답을 영어로 쓰게 한다: “다음 우리말에 해당하는 영어 표현을 쓰시오.”(answer_text·keywords는 영어), “다음 영어 표현의 뜻으로 가장 적절한 것은?”(선지 5개는 우리말 뜻).
 - 서술형은 “다음 글의 요지를 영어 두 문장 이내로 쓰시오” 형태로 내고 answer_text에 모범 답안을 쓴다.
 - 해설은 한국어로 쓰고 근거가 된 영어 문장을 함께 적는다.` : "";
@@ -591,7 +604,10 @@
 4. 빈칸(cloze)은 조사·접속사·일반 명사·부사가 아니라 **핵심 개념어나 원리**만 뚫는다. “매우, 밀접하게, 크게, 대부분” 같은 수식어는 절대 빈칸으로 만들지 마라. 교과서 문장을 그대로 쓰되 빈칸 자리에 [   ?   ]를 넣는다.
 5. 서답형(short_answer)은 문장의 한 단어를 뚫는 방식이 아니라, **설명을 제시하고 개념 이름을 쓰게 하는** “다음 설명에 해당하는 개념을 쓰시오” 형태로 낸다. 서술형(short)은 “~의 원리/차이점을 두 가지 이상 포함하여 서술하시오”처럼 **조건이 붙은 학교 시험 단골 형태**로 내고, answer_text에는 채점 기준이 될 모범 답안을 쓴다.
 5-1. “옳지 않은 것은?”처럼 부정형으로 물을 때는 나머지 4개 선지가 자료 기준으로 **모두 옳아야** 하고, 정답 선지만 명백히 틀려야 한다. 옳은 설명을 오답 선지에 넣지 마라.
-6. 모든 문제는 문제 본문과 선지만 읽고 풀 수 있어야 한다(완전 자립형). “위 그림”, “다음 자료” 같은 말은 실제 내용을 함께 적지 않으면 쓰지 않는다.
+6. 모든 문제는 문제 본문과 선지만 읽고 풀 수 있어야 한다(완전 자립형).
+   (가) 지문을 가리키는 발문 — “다음 글에서 언급되지 않은 것은?”, “다음 글의 내용과 일치하지 않는 것은?”, “위 글의 내용으로 옳은 것은?”, “다음 글의 주제로 가장 적절한 것은?”, “다음 글의 빈칸에 들어갈 말로 가장 적절한 것은?” — 을 쓸 때는 **그 지문을 question 필드 안에 실제로 적어 넣어라**. 발문 다음 줄에 `[지문]`을 쓰고, 그 뒤에 해당 지문(영어·한국어 원문 전체 또는 문제를 풀 만큼의 핵심 문단 3~5문장)을 그대로 옮겨 적는다.
+   (나) 지문 없이 “다음 글”, “위 글”, “본문”만 가리키는 문제, 실제 내용 없이 “위 그림”, “다음 자료”만 가리키는 문제는 쓰지 않는다(학생은 원본 자료를 볼 수 없다).
+   (다) 지문을 붙이는 문제는 선지 4개를 지문에 실제로 있는 내용으로, 나머지 1개(정답)만 지문에 없는 내용으로 만든다.
 7. 자료가 여러 파일이면 모든 파일에서 고르게 낸다.
 8. 해설(explanation)에는 정답의 근거와, 오답이 왜 틀렸는지를 적는다.${englishGuide}
 9. 반드시 아래 JSON 객체 하나로만 답한다(설명·인사말 금지, 문자열 안의 큰따옴표는 작은따옴표로). 키와 문자열은 **큰따옴표**로 감싼 표준 JSON만 쓰고, 파이썬 딕셔너리 표기(작은따옴표)는 쓰지 마라(형식 오류로 버려진다).
@@ -599,7 +615,7 @@
   "questions": [
     {
       "type": "mcq" | "cloze" | "short_answer" | "short",
-      "question": "문제 본문. <보기>형이면 ㄱ·ㄴ·ㄷ·ㄹ 진술을 줄바꿈해 모두 적는다.",
+      "question": "문제 본문. 지문을 가리키는 문제면 발문 다음 줄에 [지문]을 쓰고 해당 지문을 그대로 적는다. <보기>형이면 ㄱ·ㄴ·ㄷ·ㄹ 진술을 줄바꿈해 모두 적는다.",
       "choices": ["보기1", "보기2", "보기3", "보기4", "보기5"],
       "answer": 0,
       "answer_text": "서답·서술형 모범답안(객관식이면 빈 문자열)",
@@ -659,7 +675,7 @@
     if (parsed.length < count) {
       const need = count - parsed.length;
       const note = junkCount > 0
-        ? `\n\n[다시 출제] 앞서 낸 문제 가운데 제목이나 지엽적 내용을 묻는 문제가 있어 버렸다. 이번에는 자료의 개념·원리·비교·인과 내용만으로, 위 금지 사항을 한 번 더 확인하여 ${need}문제를 새로 내라.`
+        ? `\n\n[다시 출제] 앞서 낸 문제 가운데 제목·지엽적 내용을 묻는 문제나, 지문을 가리키기만 하고 지문을 넣지 않은 문제가 있어 버렸다. 이번에는 자료의 개념·원리·비교·인과 내용만으로, 위 금지 사항을 한 번 더 확인하여 ${need}문제를 새로 내라. “다음 글에서~”처럼 지문을 가리키는 발문을 쓰면 발문 다음 줄에 [지문]을 쓰고 해당 지문을 그대로 적어야 한다.`
         : `\n\n[추가 출제] 앞서 낸 문제와 겹치지 않는 새로운 문제를 ${need}문제 더 내라. 위 기준을 그대로 지켜라.`;
       try {
         const more = await requestQuestions(clipped, images, modeDesc, need, note);
@@ -950,6 +966,19 @@
   }
 
   const EMPTY_CHOICE_RE = /^(?:해당\s*없[음다]|기타|없음|정답\s*없음|모름)$/;
+  // 지문을 가리키는 발문(‘다음 글’·‘위 글’·‘본문’)과, 지문을 표시하는 말([지문]).
+  const PASSAGE_REF_RE = /(?:(?:다음|위|앞|아래)\s*(?:글|지문|문단|본문)|본문\s*(?:에서|에|의|을|내용)|지문\s*(?:에서|에|의|을|내용))/;
+  const PASSAGE_TAG_RE = /\[\s*지문\s*\]|<\s*지문\s*>/;
+  // 발문이 지문을 가리킬 때, 문제 안에 실제로 들어 있는 지문의 길이(글자).
+  function passageBodyLength(q) {
+    const raw = String(q && q.question || "");
+    const tag = raw.match(PASSAGE_TAG_RE);
+    if (tag) return raw.slice(tag.index + tag[0].length).replace(/\s+/g, " ").trim().length;
+    // [지문] 표시가 없으면 발문 다음 줄부터를 지문으로 본다.
+    const lines = raw.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+    if (lines.length < 2) return 0;
+    return Math.max(...lines.slice(1).map((l) => l.length));
+  }
   function isJunkQuestion(q) {
     const t = String(q && q.question || "").replace(/\s+/g, " ").trim();
     if (t.length < 10) return true;
@@ -959,6 +988,11 @@
     if ((q.type === "mcq" || q.type === "cloze") && (!q.choices || q.choices.length < 4)) return true;
     if ((q.type === "mcq" || q.type === "cloze") && q.choices.some((c) => EMPTY_CHOICE_RE.test(String(c).trim()))) return true;
     if ((q.type === "short" || q.type === "short_answer") && !String(q.answer_text || "").trim()) return true;
+    // ‘다음 글에서 언급되지 않은 것은?’처럼 지문을 가리키는데 지문을 넣지 않은 불완전 문항은 버린다.
+    if (PASSAGE_REF_RE.test(t)) {
+      const body = passageBodyLength(q);
+      if (q.type === "cloze" ? body < 20 : body < 80) return true;
+    }
     // 빈칸이 수식어(“밀접하게”)를 뚫은 빈칸 문제는 버린다.
     if (q.type === "cloze" && /(?:_{2,}|\[\s*\?\s*\]|\(\s*\?\s*\))\s*(?:하게|히|이|로|스럽게|적으로)/.test(t)) return true;
     return false;
@@ -1149,13 +1183,37 @@
     return ({ cloze: "빈칸 채우기", short_answer: "서답형", short: "서술형", mcq: "객관식" })[t] || "객관식";
   }
 
+  // 발문과 [지문]을 나눠, 지문은 읽기 좋은 상자로 보여 준다.
+  function renderQuestionText(text) {
+    const raw = String(text || "");
+    const m = raw.match(PASSAGE_TAG_RE);
+    const box = $("qPassage");
+    if (!m) {
+      $("qText").textContent = raw;
+      box.classList.add("hidden");
+      box.textContent = "";
+      return;
+    }
+    const head = raw.slice(0, m.index).trim();
+    const body = raw.slice(m.index + m[0].length).trim();
+    $("qText").textContent = head;
+    if (!body) {
+      box.classList.add("hidden");
+      box.textContent = "";
+      return;
+    }
+    box.innerHTML = '<span class="passage-label">지문</span><span></span>';
+    box.lastChild.textContent = body;
+    box.classList.remove("hidden");
+  }
+
   function renderQuestion() {
     answeredCurrent = false;
     const total = activeQueue.length, item = activeQueue[curPos], q = item.q;
     $("quizCounter").textContent = `${curPos + 1} / ${total}`;
     $("progressBar").style.width = `${Math.round((curPos / total) * 100)}%`;
     $("qTypeBadge").textContent = typeLabel(q.type);
-    $("qText").textContent = q.question;
+    renderQuestionText(q.question);
     $("explainBox").classList.add("hidden"); $("nextBtn").classList.add("hidden");
     $("nextBtn").textContent = curPos + 1 === total ? "결과 보기 →" : "다음 문제 →";
     if (q.type === "short" || q.type === "short_answer") {
