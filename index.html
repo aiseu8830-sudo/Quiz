@@ -359,8 +359,8 @@
         if (onProgress) onProgress(`📄 PDF 읽는 중... (${p}/${totalPages}쪽)`);
         const page = await pdf.getPage(p);
         const content = await page.getTextContent();
-        const line = content.items.map((it) => it.str).join(" ").replace(/\s+/g, " ").trim();
-        if (line) out.push(line);
+        const pageText = pdfPageLines(content.items);
+        if (pageText) out.push(pageText);
       }
       const joined = out.join("\n").trim();
       if (joined.length >= 40) {
@@ -530,9 +530,71 @@
     return 0;
   }
 
+  // 문제 생성 요청 한 번. 재출제(top-up)에도 같은 지시문을 쓴다.
+  async function requestQuestions(clipped, images, modeDesc, count, extraNote) {
+    const systemPrompt = `너는 한국 고등학교 내신(중간·기말)과 모의고사를 20년 넘게 출제해 온 출제 전문 교사다.
+사용자가 올린 학습 자료의 **본문 개념**만으로, 실제 시험지에 그대로 들어갈 수 있는 문제를 정확히 ${count}문제 출제하라.
+
+[절대 금지 — 어기면 그 문제는 버려지고 다시 내야 한다]
+1. 자료에 남아 있는 단원명·대단원/소단원 제목·책 이름·출판사·저자·머리말·목차·쪽수·학습 목표·활동 안내(“토론해 보자”, “조사해 보자”)는 절대 문제의 소재로 쓰지 마라.
+2. “다음 단원의 제목은?”, “~의 학습 목표는?”, “이 글의 출처는?”처럼 제목·명칭을 맞히는 문제, 자료의 겉모습을 묻는 문제를 내지 마라.
+3. 연도·인명·숫자만 외우게 하는 지엽적 문제를 내지 마라. (개념 이해에 필요한 핵심 수치·사례는 지문 안에 넣어 활용하는 것은 좋다.)
+4. 교과서 문장을 그대로 베껴 “~은 무엇인가?”로 끝나는, 답이 한 단어뿐인 밋밋한 문제를 반복하지 마라.
+
+[출제 기준 — 한국 학교 시험 스타일]
+1. 핵심 개념의 정의와 원리, 개념 간 비교·대조, 원인과 결과, 구체적 사례·상황에의 적용, 잘못된 설명(오개념) 찾기 중에서 고르게 낸다.
+2. 객관식(mcq)은 5지선다이며, **객관식의 절반 이상은 단순 한 줄 질문이 아니라** 다음 두 형식으로 낸다.
+   (가) 사례·상황 제시형: 구체적 사례나 상황을 문제 본문에 서술하고 “다음 사례에 대한 설명으로 옳은 것은?”처럼 묻는다.
+   (나) <보기> 조합형: ㄱ·ㄴ·ㄷ·ㄹ 네 개의 진술을 제시하고 “옳은 것만을 <보기>에서 있는 대로 고른 것은?”으로 묻는다. 선지는 ① ㄱ ② ㄴ ③ ㄱ, ㄷ ④ ㄴ, ㄷ ⑤ ㄱ, ㄴ, ㄷ처럼 조합으로 구성한다.
+   - <보기>의 ㄱ·ㄴ·ㄷ·ㄹ은 실제 내용을 문제 본문 안에 모두 적는다(학생은 원본 자료를 볼 수 없다).
+3. 5개 선지 모두 그럴듯해야 한다. 정답은 교과서 개념과 정확히 맞고, 오답은 **흔한 오개념**으로 만든다(개념을 반대로 쓰기, 원인과 결과 뒤집기, 다른 개념과 섞기, 범위를 과장하기). 뻔히 틀린 말, 말장난, “모두 옳다/모두 틀리다”식 회피 선지는 금지한다.
+4. 빈칸(cloze)은 조사·접속사·일반 명사가 아니라 **핵심 개념어나 원리**만 뚫는다. 교과서 문장을 그대로 쓰되 빈칸 자리에 [   ?   ]를 넣는다.
+5. 서답형(short_answer)은 “다음 설명에 해당하는 개념을 쓰시오” 또는 “~한 이유를 한 가지 쓰시오” 형태로, 서술형(short)은 “~의 원리/차이점을 두 가지 이상 포함하여 서술하시오”처럼 **조건이 붙은 학교 시험 단골 형태**로 낸다. answer_text에는 채점 기준이 될 모범 답안을 쓴다.
+6. 모든 문제는 문제 본문과 선지만 읽고 풀 수 있어야 한다(완전 자립형). “위 그림”, “다음 자료” 같은 말은 실제 내용을 함께 적지 않으면 쓰지 않는다.
+7. 자료가 여러 파일이면 모든 파일에서 고르게 낸다.
+8. 해설(explanation)에는 정답의 근거와, 오답이 왜 틀렸는지를 적는다.
+9. 반드시 아래 JSON 객체 하나로만 답한다(설명·인사말 금지, 문자열 안의 큰따옴표는 작은따옴표로).
+{
+  "questions": [
+    {
+      "type": "mcq" | "cloze" | "short_answer" | "short",
+      "question": "문제 본문. <보기>형이면 ㄱ·ㄴ·ㄷ·ㄹ 진술을 줄바꿈해 모두 적는다.",
+      "choices": ["보기1", "보기2", "보기3", "보기4", "보기5"],
+      "answer": 0,
+      "answer_text": "서답·서술형 모범답안(객관식이면 빈 문자열)",
+      "explanation": "해설"
+    }
+  ]
+}`;
+
+    let userContent;
+    const intro = `다음은 학습 파일들에서 본문만 골라낸 자료다. 단원명·목차·쪽수·학습 목표·활동 안내는 이미 걷어 냈지만, 남은 줄 중에 제목처럼 보이는 것이 있으면 무시하라. ${modeDesc} 총 ${count}문제를 출제해 줘.`;
+    if (images.length > 0) {
+      const legend = images.map((im, i) => `${i + 1}번 이미지 = ${im.name}`).join("\n");
+      userContent = [
+        {
+          type: "text",
+          text: `${intro}\n\n[이미지 순서]\n${legend}\n\n[텍스트 자료]\n${clipped}${extraNote || ""}`
+        },
+        ...images.map((im) => ({ type: "image_url", image_url: { url: im.url } }))
+      ];
+    } else {
+      userContent = `${intro}\n\n---\n${clipped}${extraNote || ""}`;
+    }
+
+    const reply = await callAI([
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userContent }
+    ], Math.min(8000, 1500 + count * 900), true, (text) => {
+      const qs = parseJsonBlock(text);
+      if (!Array.isArray(qs) || !qs.length) throw new Error("생성된 문제가 없어요.");
+    });
+    return normalizeQuestions(parseJsonBlock(reply));
+  }
+
   async function generateQuestionsWithAI(extracted, count, mode) {
     const modeDesc = {
-      mix: "5지선다 객관식(mcq), 빈칸 채우기(cloze), 서답형 단답(short_answer), 서술형(short)을 골고루 섞어서",
+      mix: "5지선다 객관식(mcq), 빈칸 채우기(cloze), 서답형 단답(short_answer), 서술형(short)을 고르게 섞어서",
       mcq: "모두 5지선다 객관식(mcq)으로",
       cloze: "모두 5지선다 빈칸 채우기(cloze)로",
       short_answer: "모두 단답을 직접 입력하는 서답형(short_answer)으로",
@@ -545,56 +607,29 @@
     // 아주 긴 글을 혼자 붙여넣은 경우만 여기서 한 번 더 고르게 줄인다.
     let clipped = text;
     if (text.length > 18000) clipped = sampleEven(text, PROMPT_TEXT_LIMIT);
-    const systemPrompt = `너는 한국 고등학교·대학교 시험 출제 전문 교사다.
-사용자가 올린 학습 자료를 읽고, **실제 시험에 출제될 만한 핵심 개념·원리·원인/결과·비교·응용 문제**만 정확히 ${count}문제 출제하라.
-절대 지켜야 할 규칙:
-1. 단순 제목, 목차, 페이지 번호, 의미 없는 라벨을 문제로 만들지 마라.
-2. **완전 자립형 문제(매우 중요)**: 학생은 원본 PDF나 그림을 볼 수 없다. 문제 본문(question)과 보기(choices)만 읽고도 100% 풀 수 있어야 한다.
-   - "위 그림", "다음 자료", "(가), (나)", "ㄱ, ㄴ, ㄷ" 같은 말을 **실제 내용 설명 없이 절대 쓰지 마라.**
-   - ㄱ·ㄴ·ㄷ이나 자료·지문이 필요하면 **그 실제 내용(예: "ㄱ. 미토콘드리아는 세포 호흡을 한다...")을 question 안에 전부 풀어서 적어라.**
-   - 그림/그래프에 의존하는 문제는 그림 속 핵심 상황·수치·구조를 글로 명확히 설명하거나, 글만으로 풀 수 있는 개념·원리 문제로 출제하라.
-3. 객관식(mcq)과 빈칸(cloze)은 반드시 **5개의 보기(choices)**가 모두 그럴듯해야 하며 정답 인덱스(answer: 0~4)가 정확해야 한다.
-4. 서답형(short_answer)과 서술형(short)은 choices를 빈 배열([])로 두고 answer_text에 모범 답안을 명확히 적어라.
-5. 모든 문제에는 학생이 이해하기 쉬운 해설(explanation)을 넣어라.
-6. 자료가 "=== [파일명] ===" 구분선으로 여러 파일로 나뉘어 있으면, **한 파일에만 치우치지 말고 모든 파일의 범위에서 고르게** 출제하라.
-7. 반드시 아래 JSON 객체 형식으로만 응답하라(다른 설명 금지, 문자열 안 큰따옴표는 작은따옴표로 쓸 것).
-{
-  "questions": [
-    {
-      "type": "mcq" | "cloze" | "short_answer" | "short",
-      "question": "문제 본문",
-      "choices": ["보기1", "보기2", "보기3", "보기4", "보기5"],
-      "answer": 0,
-      "answer_text": "서답/서술형 모범답안(객관식이면 빈 문자열)",
-      "explanation": "해설"
-    }
-  ]
-}`;
 
-    let userContent;
-    if (images.length > 0) {
-      const legend = images.map((im, i) => `${i + 1}번 이미지 = ${im.name}`).join("\n");
-      userContent = [
-        {
-          type: "text",
-          text: `다음은 학습 파일들에서 고르게 뽑은 스캔 이미지와 텍스트다. 특정 파일에 치우치지 말고 모든 파일의 범위가 골고루 반영되게, ${modeDesc} 총 ${count}문제를 출제해 줘.\n\n[이미지 순서]\n${legend}\n\n[텍스트 자료]\n${clipped}`
-        },
-        ...images.map((im) => ({ type: "image_url", image_url: { url: im.url } }))
-      ];
-    } else {
-      userContent = `다음 자료는 여러 파일을 파일명 구분선으로 합친 것이다. 한 파일에만 치우치지 말고 모든 파일의 범위가 골고루 반영되게, ${modeDesc} 총 ${count}문제를 출제해 줘.\n\n---\n${clipped}`;
-    }
+    let parsed = await requestQuestions(clipped, images, modeDesc, count, "");
 
-    const reply = await callAI([
-      { role: "system", content: systemPrompt },
-      { role: "user", content: userContent }
-    ], 6000, true, (text) => {
-      const qs = parseJsonBlock(text);
-      if (!Array.isArray(qs) || !qs.length) throw new Error("생성된 문제가 없어요.");
+    // 제목·지엽 문제가 섞여 나오면 버리고, 모자란 만큼 한 번 더 요청한다.
+    const junkCount = parsed.filter(isJunkQuestion).length;
+    parsed = parsed.filter((q) => !isJunkQuestion(q));
+    if (junkCount > 0 && parsed.length < count) {
+      const need = count - parsed.length;
+      try {
+        const more = await requestQuestions(clipped, images, modeDesc, need,
+          `\n\n[다시 출제] 앞서 낸 문제 가운데 제목이나 지엽적 내용을 묻는 문제가 있어 버렸다. 이번에는 자료의 개념·원리·비교·인과 내용만으로, 위 금지 사항을 한 번 더 확인하여 ${need}문제를 새로 내라.`);
+        parsed = parsed.concat(more.filter((q) => !isJunkQuestion(q)));
+      } catch (_) {}
+    }
+    const seen = new Set();
+    parsed = parsed.filter((q) => {
+      const key = q.question.replace(/\s+/g, " ").trim().slice(0, 80);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
     });
-    const parsed = normalizeQuestions(parseJsonBlock(reply));
-    if (!Array.isArray(parsed) || !parsed.length) throw new Error("생성된 문제가 없어요.");
-    return parsed;
+    if (!parsed.length) throw new Error("생성된 문제가 없어요. 다시 시도해 주세요.");
+    return parsed.slice(0, count);
   }
 
   function setFormError(msg) {
@@ -721,9 +756,131 @@
     return parts.join("\n...\n");
   }
 
+  // ── 학습 자료 전처리 ────────────────────────────────────────────────
+  // 교과서·교사용 노트를 그대로 올리면 단원명, 목차, 학습 목표, 쪽수, 활동 안내, 정답표가 본문과
+  // 섞여 들어와 AI가 제목을 문제로 만든다. 아래에서 그런 줄을 먼저 걷어 내고 본문 문단만 남긴다.
+  const CLEAN_SENT_END_RE = /(?:[.!?…]|[다요음임함됨까죠네]|[\])〉》」』】])\s*$/;
+  const CLEAN_PARTICLES = ["에서부터", "으로서", "으로써", "에게서", "에서는", "에게는", "에서", "에게", "으로", "부터", "까지", "에는", "에도", "이나", "라도", "만큼", "보다", "처럼", "은", "는", "이", "가", "을", "를", "의", "에", "과", "와", "도", "만", "로", "나"];
+  const CLEAN_META_RE = /^(?:지은이|지은|글쓴이|저자|감수|출판사|출판|발행|펴낸|기획|머리말|일러두기|차례|목차|contents|이\s*책의\s*구성|교과서|참고서|정답\s*(?:및|과)\s*해설|빠른\s*정답|정답|해설|채점\s*기준|예시\s*답안|모범\s*답안|단원\s*정리|핵심\s*정리|형성\s*평가|스스로\s*점검|스스로\s*확인)(?:\s*[:：].*)?$/i;
+  const CLEAN_ACTIVITY_RE = /(?:해\s*보자|해보자|보자\.?$|살펴보자|찾아보자|알아보자|읽어보자|써보자|발표해\s*보|이야기해\s*보|토론해\s*보|조사해\s*보|정리해\s*보|확인해\s*보|생각해\s*보|모둠\s*활동|탐구\s*활동|활동\s*\d|자료\s*\d|그림\s*\d|지도로\s*보는|다음\s*자료를\s*보고|다음\s*글을\s*읽고|다음을\s*보고|학습\s*목표|성취\s*기준|단원\s*목표|이\s*단원에서|이\s*절에서|단원을\s*시작하며|생각\s*열기|단원\s*열기|준비\s*하기|마무리\s*하기)/;
+  const CLEAN_OBJECTIVE_RE = /(?:설명할\s*수\s*있다|이해할\s*수\s*있다|파악할\s*수\s*있다|알\s*수\s*있다|설명하고|파악하고|이해하고)/;
+  const CLEAN_PREFACE_RE = /^(?:이\s*교과서|이\s*책|본\s*교과서|이\s*단원은|이\s*단원에서는)/;
+  const CLEAN_HEADER_RE = /^(?:고등학교|중학교|초등학교)?\s*[가-힣A-Za-z0-9·,\s]{0,20}[|｜]\s*\d{1,4}\s*$|^\d{1,4}\s*[|｜]\s*[가-힣A-Za-z0-9·,\s]{0,20}$/;
+  const CLEAN_ANSWER_KEY_RES = [
+    /^(?:\d{1,2}\s*[.)]?\s*[①-⑤]\s*(?:[,，·]\s*)?){2,}$/,
+    /^(?:\d{1,2}\s*[.)]\s*(?:[①-⑤]|[1-5])\s+){2,}/,
+    /^[①②③④⑤](?:\s*[,，·]\s*[①②③④⑤]){2,}$/
+  ];
+
+  function cleanNormLine(s) {
+    return String(s == null ? "" : s).replace(/\u00a0/g, " ").replace(/[\t\v\f]+/g, " ").replace(/\s{2,}/g, " ").trim();
+  }
+
+  function isJunkStudyLine(t) {
+    if (!t) return true;
+    if (t.startsWith("===")) return true;                                  // 파일 구분선
+    if (/^[=\-_*~·•▪◦■□▣▲△○●※]{2,}$/.test(t)) return true;                // 장식 줄
+    if (/^[-–—\s]*(?:p\.?\s*)?\d{1,4}(?:\s*[/／]\s*\d{1,4})?\s*(?:쪽|페이지|page|p\.)?[-–—\s]*$/i.test(t)) return true; // 쪽수
+    if (/[.·…⋯]{3,}\s*\d{1,4}\s*$/.test(t)) return true;                    // 목차 점선
+    if (CLEAN_HEADER_RE.test(t)) return true;                              // 페이지 머리글
+    if (CLEAN_ANSWER_KEY_RES.some((re) => re.test(t))) return true;        // 정답표
+    if (CLEAN_META_RE.test(t) || CLEAN_PREFACE_RE.test(t)) return true;    // 책 정보·머리말
+    if (t.length <= 90 && CLEAN_ACTIVITY_RE.test(t)) return true;          // 활동 안내
+    if (t.length <= 70 && /다\.?$/.test(t) && CLEAN_OBJECTIVE_RE.test(t)) return true; // 학습 목표
+    if (t.length <= 45 && /\?$/.test(t) && !/\d/.test(t)) return true;     // 생각 열기용 질문
+    return false;
+  }
+
+  // 짧고 문장이 아닌 줄 = 대개 제목·소제목·표 머리글. 문제 재료가 될 수 없으므로 뺀다.
+  function isShortHeadingLine(t) {
+    if (t.length > 48) return false;
+    if (CLEAN_SENT_END_RE.test(t)) return false;
+    if (/[:：<>〈〉]/.test(t)) return false;
+    if (/^[①②③④⑤⑥⑦⑧⑨⑩]/.test(t)) return false;
+    if (/[→←=]/.test(t)) return false;
+    if (/\d+(?:\.\d+)?\s*(?:%|퍼센트|명|개|원|년|월|일|시간|km|m|kg|℃|도|배|위)/.test(t)) return false;
+    if (/["“”'‘’「」『』]/.test(t)) return false;
+    return true;
+  }
+
+  function cleanStudyText(raw) {
+    const original = String(raw == null ? "" : raw);
+    const lines = original.replace(/\r\n?/g, "\n").split("\n").map(cleanNormLine);
+
+    // 페이지마다 되풀이되는 머리글(책 이름 등)은 3번 이상 보이면 걷어 낸다.
+    const freq = new Map();
+    for (const t of lines) {
+      if (!t || t.length > 40) continue;
+      freq.set(t, (freq.get(t) || 0) + 1);
+    }
+    const repeated = new Set();
+    for (const [t, n] of freq) if (n >= 3 && !CLEAN_SENT_END_RE.test(t)) repeated.add(t);
+
+    const paragraphs = [];
+    const flush = () => { if (buf) { paragraphs.push(buf); buf = ""; } };
+    let buf = "";
+    let removed = 0;
+    for (const t of lines) {
+      if (!t) { flush(); continue; }
+      if (repeated.has(t) || isJunkStudyLine(t) || isShortHeadingLine(t)) { removed++; flush(); continue; }
+      if (!buf) { buf = t; continue; }
+      if (CLEAN_SENT_END_RE.test(buf)) { paragraphs.push(buf); buf = t; }
+      else buf += " " + t;
+    }
+    flush();
+
+    const kept = paragraphs.map((p) => p.trim()).filter((p) => p.length >= 12 || /[:：]/.test(p));
+    const out = kept.join("\n");
+    // 필터가 너무 많이 지워 본문이 거의 남지 않으면(스캔·특이한 서식) 원문 그대로 넘긴다.
+    if (out.length < 200 && original.trim().length >= 800) {
+      return { text: lines.filter(Boolean).join("\n"), removed, fallback: true };
+    }
+    return { text: out, removed, fallback: false };
+  }
+
+  // PDF 한 쪽의 글자 조각들을 줄 단위로 다시 세운다(높이가 바뀌면 새 줄).
+  function pdfPageLines(items) {
+    let out = "";
+    let prevY = null;
+    let prevEndX = null;
+    for (const it of items || []) {
+      if (!it || typeof it.str !== "string" || !it.str) continue;
+      const y = it.transform[5];
+      const x = it.transform[4];
+      if (prevY != null && Math.abs(y - prevY) > 3) {
+        out += "\n";
+        prevEndX = null;
+      } else if (prevEndX != null && x - prevEndX > 1.2 && !/\s$/.test(out) && !/^\s/.test(it.str)) {
+        out += " ";
+      }
+      out += it.str;
+      prevY = y;
+      prevEndX = x + (it.width || 0);
+    }
+    return out.replace(/[ \t]{2,}/g, " ").trim();
+  }
+
+  const EMPTY_CHOICE_RE = /^(?:해당\s*없[음다]|기타|없음|정답\s*없음|모름)$/;
+  function isJunkQuestion(q) {
+    const t = String(q && q.question || "").replace(/\s+/g, " ").trim();
+    if (t.length < 10) return true;
+    if (/(?:단원|소단원|대단원|중단원|장|절)의?\s*(?:제목|이름|주제)/.test(t)) return true;
+    if (/(?:교과서|책|자료|단원)의?\s*(?:제목|이름|출판사|저자)/.test(t)) return true;
+    if (/^(?:제목|단원명|출처)\s*[:：]/.test(t)) return true;
+    if ((q.type === "mcq" || q.type === "cloze") && (!q.choices || q.choices.length < 4)) return true;
+    if ((q.type === "mcq" || q.type === "cloze") && q.choices.some((c) => EMPTY_CHOICE_RE.test(String(c).trim()))) return true;
+    if ((q.type === "short" || q.type === "short_answer") && !String(q.answer_text || "").trim()) return true;
+    return false;
+  }
+
   function buildPromptText(sections) {
     const usable = sections
-      .map((s) => ({ name: s.name || "자료", text: String(s.text || "").trim() }))
+      .map((s) => {
+        const raw = String(s.text || "").trim();
+        // 짧은 직접 입력은 그대로, 파일에서 읽은 글은 제목·목차 등을 걷어 낸 본문만 쓴다.
+        const text = raw.length >= 300 ? cleanStudyText(raw).text : raw;
+        return { name: s.name || "자료", text: text.trim() };
+      })
       .filter((s) => s.text.length >= 20);
     if (!usable.length) return "";
     const headerChars = usable.reduce((acc, s) => acc + s.name.length + 12, 0);
