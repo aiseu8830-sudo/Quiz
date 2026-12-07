@@ -474,7 +474,8 @@
         const retriable = [400, 402, 403, 404, 408, 413, 429, 500, 502, 503, 504].includes(err?.status) ||
           /rate.?limit|busy|overload|timed? ?out|provider returned error|no endpoints|guardrail|unavailable/i.test(msg);
         if (!retriable) throw err;
-        await new Promise((r) => setTimeout(r, 800));
+        // 429(분당 한도)는 조금만 기다리면 같은 모델로도 통한다.
+        await new Promise((r) => setTimeout(r, err?.status === 429 ? 1500 : 800));
         continue;
       }
       try {
@@ -849,7 +850,17 @@ ${planLines}
     return normalizeQuestions(parseJsonBlock(reply));
   }
 
-  async function generateQuestionsWithAI(extracted, count, mode) {
+  // 무료 모델(TPM 8,000)·출력 토큰 한도 때문에 20문제를 한 번에 받으면 JSON이 잘린다.
+  // 한 번에 최대 5문제씩 나눠 받고(20문제 → 5×4묶음), 모자라면 보충 요청으로 메운다.
+  const BATCH_MAX = 5;
+
+  // 다음 묶음 프롬프트에 넘길 '이미 출제된 소재' 한 줄 요약(발문만, 지문 제외).
+  function topicBrief(q) {
+    const head = String(q && q.question || "").split(/\[지문\]/)[0].replace(/\s+/g, " ").trim();
+    return head.length > 36 ? `${head.slice(0, 36)}…` : head;
+  }
+
+  async function generateQuestionsWithAI(extracted, count, mode, onProgress) {
     const modeDesc = {
       mix: "실제 시험지처럼 유형을 섞어서",
       mcq: "모두 5지선다 객관식으로",
@@ -857,6 +868,7 @@ ${planLines}
       short_answer: "모두 단답형으로",
       short: "모두 서술형으로"
     }[mode] || "다양한 유형으로";
+    const progress = (msg) => { if (typeof onProgress === "function") { try { onProgress(msg); } catch (_) {} } };
 
     const text = extracted.text || "";
     const images = extracted.images || [];
@@ -868,42 +880,96 @@ ${planLines}
     const lang = isEnglishText(clipped) || isEnglishText(text) ? "en" : "ko";
     const plan = buildExamPlan(count, lang, mode);
 
-    let parsed = await requestQuestions(clipped, images, modeDesc, count, "", plan);
-    // 모델이 fmt를 빠뜨리면 배분표의 같은 번호 유형으로 본다.
-    parsed = parsed.map((q, i) => (q.fmt && EXAM_FORMATS[q.fmt] ? q : { ...q, fmt: plan[i] || "" }));
-
-    const reject = (q) => isJunkQuestion(q) || !formatOk(q);
-    const junkCount = parsed.filter(reject).length;
-    parsed = parsed.filter((q) => !reject(q));
-
-    // 문제가 모자라면(모델이 덜 냈거나 형식 위반·제목 문제를 버린 경우) 빠진 유형 위주로 한 번 더 요청한다.
-    if (parsed.length < count) {
-      const need = count - parsed.length;
-      const missing = Array.from(new Set(plan)).filter((id) => !parsed.some((q) => q.fmt === id));
-      const pool = missing.length ? missing : Array.from(new Set(plan));
-      const retryPlan = Array.from({ length: need }, (_, i) => pool[i % pool.length]);
-      const note = junkCount > 0
-        ? `\n\n[다시 출제] 앞서 낸 문제 중 형식이 어긋난 문제(지문·①~⑤ 표시·(A)(B)·<보기> 누락, 제목·지엽 문제, 지문을 베낀 모범답안)가 있어 버렸다. 이번에는 배분표의 규격을 한 줄도 어기지 말고 ${need}문제를 새로 내라. 지문을 가리키면 [지문]에 실제 지문을 넣고, 어법·어휘·삽입 문제는 지문 안에 ①~⑤를 모두 표시하라.`
-        : `\n\n[추가 출제] 앞서 낸 문제와 겹치지 않는 새 문제를 ${need}문제 더 내라. 위 배분표의 규격을 그대로 지켜라.`;
-      const needList = Array.from(new Set(retryPlan)).map((id) => EXAM_FORMATS[id].label).join(", ");
-      try {
-        const more = await requestQuestions(clipped, images, modeDesc, need, `${note}\n이번 요청에는 다음 유형이 꼭 들어가야 한다: ${needList}.`, retryPlan);
-        parsed = parsed.concat(more.filter((q) => !reject(q)));
-      } catch (_) {}
-    }
+    const verify = (q) => !isJunkQuestion(q) && formatOk(q);
     const seen = new Set();
-    parsed = parsed.filter((q) => {
-      // 같은 발문이라도 지문이 다르면 다른 문제다 — 지문까지 포함해 중복을 가린다.
-      const key = q.question.replace(/\s+/g, " ").trim();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-    if (!parsed.length) throw new Error("생성된 문제가 없어요. 다시 시도해 주세요.");
-    // 배분표에 있는 유형을 먼저 남기고, 그래도 넘치면 뒤에서 자른다.
-    const planned = new Set(plan);
-    parsed.sort((a, b) => (planned.has(b.fmt) ? 1 : 0) - (planned.has(a.fmt) ? 1 : 0));
-    return parsed.slice(0, count);
+    const accepted = [];   // 실제로 문제집에 넣을 문항
+    const topics = [];     // 이미 출제된 소재(중복 방지용)
+    let softPool = [];     // 형식만 살짝 어긋난 문항 — 마지막 수단으로만 쓴다
+
+    function accept(qs, limit = Infinity) {
+      let added = 0;
+      for (const q of qs) {
+        if (added >= limit) break;
+        const key = String(q.question || "").replace(/\s+/g, " ").trim();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        accepted.push(q);
+        topics.push(topicBrief(q));
+        added++;
+      }
+      return added;
+    }
+
+    function exclusionNote() {
+      if (!topics.length) return "";
+      return `\n\n[이미 출제된 내용 제외] 이미 낸 문제의 소재·개념·지문: ${topics.slice(-20).map((t) => `· ${t}`).join(" ")}\n위와 같은 소재는 다시 쓰지 말고, 자료에서 아직 다루지 않은 다른 개념·사례·문장으로 새 문제를 내라.`;
+    }
+
+    async function askBatch(planSlice, note) {
+      const got = await requestQuestions(clipped, images, modeDesc, planSlice.length, note || "", planSlice);
+      // 모델이 fmt를 빠뜨리면 배분표의 같은 번호 유형으로 본다.
+      return got.map((q, i) => (q.fmt && EXAM_FORMATS[q.fmt] ? q : { ...q, fmt: planSlice[Math.min(i, planSlice.length - 1)] || "" }));
+    }
+
+    // 한 묶음(최대 5문제)을 채운다. 형식 검증에서 탈락해 모자라면 보충 요청으로 메운다.
+    async function fillBatch(planSlice, note, tries) {
+      let need = planSlice.slice();
+      let relaxed = [];
+      for (let attempt = 0; attempt < tries && need.length > 0; attempt++) {
+        const extra = attempt === 0
+          ? (note || "")
+          : `${note || ""}\n\n[보충 출제] 바로 앞 응답에서는 ${planSlice.length - need.length}문제만 쓸 수 있었다. 이번에는 배분표 규격(지문 [지문] 표기·①~⑤·<보기> ㄱ~ㄹ·(A)(B))을 한 줄도 어기지 말고 남은 ${need.length}문제를 새로 내라.`;
+        let got;
+        try {
+          got = await askBatch(need, extra);
+        } catch (err) {
+          if (attempt === 0) throw err;
+          break;
+        }
+        const good = got.filter(verify);
+        relaxed = relaxed.concat(got.filter((q) => !verify(q) && !isJunkQuestion(q)));
+        const added = accept(good.slice(0, need.length), need.length);
+        need = need.slice(added);
+      }
+      return relaxed;
+    }
+
+    // 요청한 문제 수를 5문제 이하 묶음으로 나눠 순서대로 생성한다.
+    const batchCount = Math.ceil(count / BATCH_MAX);
+    let lastErr = null;
+    for (let i = 0; i < batchCount; i++) {
+      const planSlice = plan.slice(i * BATCH_MAX, Math.min(count, (i + 1) * BATCH_MAX));
+      progress(`문제 생성 중... (${i + 1}/${batchCount} 묶음, 현재 ${accepted.length}/${count}문제)`);
+      try {
+        softPool = softPool.concat(await fillBatch(planSlice, exclusionNote(), 3));
+      } catch (err) {
+        lastErr = err;
+        // 첫 두 묶음이 모두 실패하면 더 돌아도 같은 결과다 — 오류를 그대로 알린다.
+        if (!accepted.length && i >= 1) throw err;
+      }
+    }
+    if (!accepted.length) throw lastErr || new Error("생성된 문제가 없어요. 다시 시도해 주세요.");
+
+    // 그래도 모자라면 남은 수만큼 다시 요청한다.
+    for (let attempt = 0; attempt < 2 && accepted.length < count; attempt++) {
+      const need = Math.min(BATCH_MAX, count - accepted.length);
+      const have = new Set(accepted.map((q) => q.fmt));
+      const missing = Array.from(new Set(plan)).filter((id) => !have.has(id));
+      const pool = missing.length ? missing : Array.from(new Set(plan));
+      const planSlice = Array.from({ length: need }, (_, i) => pool[i % pool.length]);
+      progress(`문제 생성 중... (보충 ${attempt + 1}/2, 현재 ${accepted.length}/${count}문제)`);
+      try {
+        softPool = softPool.concat(await fillBatch(planSlice, exclusionNote() + `\n\n[추가 출제] 앞서 낸 문제와 겹치지 않는 새 문제 ${need}개를 위 배분표의 유형대로 더 내라.`, 1));
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
+    // 마지막 수단: 형식만 조금 어긋났을 뿐 실제로 풀 수 있는 5지선다·서술형은 살린다.
+    if (accepted.length < count && softPool.length) accept(softPool, count - accepted.length);
+
+    if (!accepted.length) throw lastErr || new Error("생성된 문제가 없어요. 다시 시도해 주세요.");
+    return accepted.slice(0, count);
   }
 
   function setFormError(msg) {
@@ -1366,11 +1432,14 @@ ${planLines}
         throw new Error("읽을 수 있는 내용이 없어요. 글자가 들어 있는 파일을 올려 주세요!");
       }
 
-      btn.textContent = allImages.length ? "🖼️ AI가 스캔 이미지 읽고 출제 중..." : "⚡ AI가 시험문제 출제 중...";
+      const qty = Number($("quizCount").value);
+      const batches = Math.ceil(qty / 5);
+      btn.textContent = `⚡ 문제 생성 중... (1/${batches} 묶음, 현재 0/${qty}문제)`;
       const questions = await generateQuestionsWithAI(
         { text: promptText, images: allImages },
-        Number($("quizCount").value),
-        $("quizMode").value
+        qty,
+        $("quizMode").value,
+        (msg) => { btn.textContent = msg; }
       );
 
       const firstBase = selectedFiles.length ? selectedFiles[0].name.replace(/\.[^.]+$/, "") : "";
