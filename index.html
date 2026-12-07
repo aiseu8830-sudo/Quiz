@@ -483,18 +483,29 @@
     }
   }
 
+  // <보기>의 ㄱ·ㄴ·ㄷ·ㄹ이 한 줄로 붙어 나오면 줄을 나눠 시험지처럼 보이게 한다.
+  function formatQuestionText(text) {
+    let t = String(text || "").trim();
+    if (!/[ㄱㄴㄷㄹ]/.test(t)) return t;
+    const marks = (t.match(/[ㄱㄴㄷㄹ]/g) || []).length;
+    if (marks < 3) return t;
+    t = t.replace(/(^|\s)<보기>\s*(?=[ㄱㄴㄷㄹ])/g, "$1\n<보기>\n");
+    t = t.replace(/\s+(?=[ㄱㄴㄷㄹ](?:\s*[.)])?\s+[가-힣])/g, "\n");
+    return t.replace(/\n{2,}/g, "\n").trim();
+  }
+
   // 무료 모델이 스키마를 조금 다르게 내놓아도(choices 대신 options, answer가 "2" 같은 문자열 등) 풀 수 있게 보정한다.
   function normalizeQuestions(list) {
     const src = Array.isArray(list) ? list : (list && Array.isArray(list.questions) ? list.questions : []);
     const out = [];
     for (const raw of src) {
       if (!raw || typeof raw !== "object") continue;
-      const question = String(raw.question || raw.q || raw.text || "").trim();
+      const question = formatQuestionText(String(raw.question || raw.q || raw.text || "").trim());
       if (!question) continue;
       const choicesRaw = raw.choices || raw.options || raw.answers || [];
       const choices = (Array.isArray(choicesRaw) ? choicesRaw : [])
-        .map((c) => String(c == null ? "" : c))
-        .filter((c) => c.trim().length > 0);
+        .map((c) => String(c == null ? "" : c).replace(/^\s*[①-⑳]\s*/, "").trim())
+        .filter((c) => c.length > 0);
       let type = raw.type;
       if (!["mcq", "cloze", "short_answer", "short"].includes(type)) {
         type = choices.length >= 2 ? "mcq" : "short_answer";
@@ -548,8 +559,9 @@
    (나) <보기> 조합형: ㄱ·ㄴ·ㄷ·ㄹ 네 개의 진술을 제시하고 “옳은 것만을 <보기>에서 있는 대로 고른 것은?”으로 묻는다. 선지는 ① ㄱ ② ㄴ ③ ㄱ, ㄷ ④ ㄴ, ㄷ ⑤ ㄱ, ㄴ, ㄷ처럼 조합으로 구성한다.
    - <보기>의 ㄱ·ㄴ·ㄷ·ㄹ은 실제 내용을 문제 본문 안에 모두 적는다(학생은 원본 자료를 볼 수 없다).
 3. 5개 선지 모두 그럴듯해야 한다. 정답은 교과서 개념과 정확히 맞고, 오답은 **흔한 오개념**으로 만든다(개념을 반대로 쓰기, 원인과 결과 뒤집기, 다른 개념과 섞기, 범위를 과장하기). 뻔히 틀린 말, 말장난, “모두 옳다/모두 틀리다”식 회피 선지는 금지한다.
-4. 빈칸(cloze)은 조사·접속사·일반 명사가 아니라 **핵심 개념어나 원리**만 뚫는다. 교과서 문장을 그대로 쓰되 빈칸 자리에 [   ?   ]를 넣는다.
-5. 서답형(short_answer)은 “다음 설명에 해당하는 개념을 쓰시오” 또는 “~한 이유를 한 가지 쓰시오” 형태로, 서술형(short)은 “~의 원리/차이점을 두 가지 이상 포함하여 서술하시오”처럼 **조건이 붙은 학교 시험 단골 형태**로 낸다. answer_text에는 채점 기준이 될 모범 답안을 쓴다.
+4. 빈칸(cloze)은 조사·접속사·일반 명사·부사가 아니라 **핵심 개념어나 원리**만 뚫는다. “매우, 밀접하게, 크게, 대부분” 같은 수식어는 절대 빈칸으로 만들지 마라. 교과서 문장을 그대로 쓰되 빈칸 자리에 [   ?   ]를 넣는다.
+5. 서답형(short_answer)은 문장의 한 단어를 뚫는 방식이 아니라, **설명을 제시하고 개념 이름을 쓰게 하는** “다음 설명에 해당하는 개념을 쓰시오” 형태로 낸다. 서술형(short)은 “~의 원리/차이점을 두 가지 이상 포함하여 서술하시오”처럼 **조건이 붙은 학교 시험 단골 형태**로 내고, answer_text에는 채점 기준이 될 모범 답안을 쓴다.
+5-1. “옳지 않은 것은?”처럼 부정형으로 물을 때는 나머지 4개 선지가 자료 기준으로 **모두 옳아야** 하고, 정답 선지만 명백히 틀려야 한다. 옳은 설명을 오답 선지에 넣지 마라.
 6. 모든 문제는 문제 본문과 선지만 읽고 풀 수 있어야 한다(완전 자립형). “위 그림”, “다음 자료” 같은 말은 실제 내용을 함께 적지 않으면 쓰지 않는다.
 7. 자료가 여러 파일이면 모든 파일에서 고르게 낸다.
 8. 해설(explanation)에는 정답의 근거와, 오답이 왜 틀렸는지를 적는다.
