@@ -145,6 +145,7 @@
     padding: 14px 15px; margin: 0 0 16px; border-radius: 12px;
     border: 1px solid var(--border); background: var(--surface-2); color: var(--ink);
   }
+  .q-extra { font-size: 16px; font-weight: 700; white-space: pre-line; margin: 0 0 16px; word-break: keep-all; }
   .q-passage .passage-label {
     display: block; font-size: 11px; font-weight: 800; letter-spacing: .08em; color: var(--muted); margin-bottom: 8px;
   }
@@ -241,6 +242,7 @@
       <span class="q-type" id="qTypeBadge">객관식</span>
       <p class="q-text" id="qText"></p>
       <div class="q-passage hidden" id="qPassage"></div>
+      <p class="q-extra hidden" id="qExtra"></p>
       <div class="choices" id="choicesBox"></div>
       <div class="explain-box hidden" id="explainBox"></div>
       <button type="button" class="btn btn-primary hidden" id="nextBtn">다음 문제 →</button>
@@ -1185,10 +1187,15 @@
   }
 
   // 발문과 [지문]을 나눠, 지문은 읽기 좋은 상자로 보여 준다.
+  // 지문 뒤에 이어 붙은 <보기>·ㄱ/ㄴ/ㄷ/ㄹ 진술은 상자 밖으로 다시 빼낸다.
+  const BELOW_PASSAGE_RE = /^\s*(?:<\s*보기\s*>|[ㄱㄴㄷㄹ]\s*[.:：)]|[ㄱㄴㄷㄹ]\s|①)/;
   function renderQuestionText(text) {
     const raw = String(text || "");
     const m = raw.match(PASSAGE_TAG_RE);
     const box = $("qPassage");
+    const extra = $("qExtra");
+    extra.textContent = "";
+    extra.classList.add("hidden");
     if (!m) {
       $("qText").textContent = raw;
       box.classList.add("hidden");
@@ -1196,16 +1203,23 @@
       return;
     }
     const head = raw.slice(0, m.index).trim();
-    const body = raw.slice(m.index + m[0].length).trim();
+    const lines = raw.slice(m.index + m[0].length).split(/\n/);
+    const cut = lines.findIndex((l) => BELOW_PASSAGE_RE.test(l));
+    const body = (cut >= 0 ? lines.slice(0, cut) : lines).join("\n").trim();
+    const below = cut >= 0 ? lines.slice(cut).join("\n").trim() : "";
     $("qText").textContent = head;
     if (!body) {
       box.classList.add("hidden");
       box.textContent = "";
-      return;
+    } else {
+      box.innerHTML = '<span class="passage-label">지문</span><span></span>';
+      box.lastChild.textContent = body;
+      box.classList.remove("hidden");
     }
-    box.innerHTML = '<span class="passage-label">지문</span><span></span>';
-    box.lastChild.textContent = body;
-    box.classList.remove("hidden");
+    if (below) {
+      extra.textContent = below;
+      extra.classList.remove("hidden");
+    }
   }
 
   function renderQuestion() {
