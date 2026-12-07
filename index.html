@@ -627,11 +627,14 @@
     // 제목·지엽 문제가 섞여 나오면 버리고, 모자란 만큼 한 번 더 요청한다.
     const junkCount = parsed.filter(isJunkQuestion).length;
     parsed = parsed.filter((q) => !isJunkQuestion(q));
-    if (junkCount > 0 && parsed.length < count) {
+    // 문제가 모자라면(모델이 덜 냈거나 제목·지엽 문제를 버린 경우) 한 번 더 요청해 채운다.
+    if (parsed.length < count) {
       const need = count - parsed.length;
+      const note = junkCount > 0
+        ? `\n\n[다시 출제] 앞서 낸 문제 가운데 제목이나 지엽적 내용을 묻는 문제가 있어 버렸다. 이번에는 자료의 개념·원리·비교·인과 내용만으로, 위 금지 사항을 한 번 더 확인하여 ${need}문제를 새로 내라.`
+        : `\n\n[추가 출제] 앞서 낸 문제와 겹치지 않는 새로운 문제를 ${need}문제 더 내라. 위 기준을 그대로 지켜라.`;
       try {
-        const more = await requestQuestions(clipped, images, modeDesc, need,
-          `\n\n[다시 출제] 앞서 낸 문제 가운데 제목이나 지엽적 내용을 묻는 문제가 있어 버렸다. 이번에는 자료의 개념·원리·비교·인과 내용만으로, 위 금지 사항을 한 번 더 확인하여 ${need}문제를 새로 내라.`);
+        const more = await requestQuestions(clipped, images, modeDesc, need, note);
         parsed = parsed.concat(more.filter((q) => !isJunkQuestion(q)));
       } catch (_) {}
     }
