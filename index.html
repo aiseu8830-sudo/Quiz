@@ -840,6 +840,7 @@ ${planLines}
       userContent = `${intro}\n\n---\n${clipped}${extraNote || ""}`;
     }
 
+    // 10문제 묶음이면 2000+10×700 = 9,000 → 프록시·Groq 상한인 8,192로 고정된다(실측 출력 4,600토큰).
     const reply = await callAI([
       { role: "system", content: systemPrompt },
       { role: "user", content: userContent }
@@ -851,8 +852,9 @@ ${planLines}
   }
 
   // 무료 모델(TPM 8,000)·출력 토큰 한도 때문에 20문제를 한 번에 받으면 JSON이 잘린다.
-  // 한 번에 최대 5문제씩 나눠 받고(20문제 → 5×4묶음), 모자라면 보충 요청으로 메운다.
-  const BATCH_MAX = 5;
+  // 한 번에 최대 10문제씩 나눠 받고(20문제 → 10×2묶음), 모자라면 보충 요청으로 메운다.
+  // 10문제 한 묶음은 실측 출력 4,600토큰 안쪽이라 max_tokens 8,192 안에 다 들어온다.
+  const BATCH_MAX = 10;
 
   // 다음 묶음 프롬프트에 넘길 '이미 출제된 소재' 한 줄 요약(발문만, 지문 제외).
   function topicBrief(q) {
@@ -911,7 +913,7 @@ ${planLines}
       return got.map((q, i) => (q.fmt && EXAM_FORMATS[q.fmt] ? q : { ...q, fmt: planSlice[Math.min(i, planSlice.length - 1)] || "" }));
     }
 
-    // 한 묶음(최대 5문제)을 채운다. 형식 검증에서 탈락해 모자라면 보충 요청으로 메운다.
+    // 한 묶음(최대 10문제)을 채운다. 형식 검증에서 탈락해 모자라면 보충 요청으로 메운다.
     async function fillBatch(planSlice, note, tries) {
       let need = planSlice.slice();
       let relaxed = [];
@@ -934,7 +936,7 @@ ${planLines}
       return relaxed;
     }
 
-    // 요청한 문제 수를 5문제 이하 묶음으로 나눠 순서대로 생성한다.
+    // 요청한 문제 수를 10문제 이하 묶음으로 나눠 순서대로 생성한다.
     const batchCount = Math.ceil(count / BATCH_MAX);
     let lastErr = null;
     for (let i = 0; i < batchCount; i++) {
@@ -1433,7 +1435,7 @@ ${planLines}
       }
 
       const qty = Number($("quizCount").value);
-      const batches = Math.ceil(qty / 5);
+      const batches = Math.ceil(qty / BATCH_MAX);
       btn.textContent = `⚡ 문제 생성 중... (1/${batches} 묶음, 현재 0/${qty}문제)`;
       const questions = await generateQuestionsWithAI(
         { text: promptText, images: allImages },
